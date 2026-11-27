@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+  - server
+
+# Expo/Metro expects a flat node_modules layout in pnpm monorepos.
+nodeLinker: hoisted
+
+# Dependencies allowed to run install scripts (esbuild is used by tsx).
+allowBuilds:
+  esbuild: true
