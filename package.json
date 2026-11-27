@@ -1,0 +1,23 @@
+{
+  "name": "spending-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI spending assistant for Nigerian transactions (placeholder name)",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev:server": "pnpm --filter server dev",
+    "dev:mobile": "pnpm --filter mobile start",
+    "lint": "eslint server packages && pnpm --filter mobile lint",
+    "typecheck": "pnpm -r run typecheck",
+    "validate:fixtures": "pnpm --filter server validate:fixtures"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}

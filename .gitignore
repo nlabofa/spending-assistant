@@ -1,0 +1,35 @@
+# Secrets: never commit real env files
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Expo / React Native
+.expo/
+android/
+ios/
+*.apk
+*.aab
+*.keystore
+*.jks
+web-build/
+expo-env.d.ts
+
+# Python (evals/run.py in M6, FastAPI later)
+__pycache__/
+.venv/
+
+# promptfoo (M5+)
+.promptfoo/
+promptfoo-output/
+
+# OS / editor
+.DS_Store
+*.log
