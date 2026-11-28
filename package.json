@@ -10,6 +10,7 @@
   "scripts": {
     "dev:server": "pnpm --filter server dev",
     "dev:mobile": "pnpm --filter mobile start",
+    "build:android": "pnpm --filter mobile android",
     "lint": "eslint server packages && pnpm --filter mobile lint",
     "typecheck": "pnpm -r run typecheck",
     "validate:fixtures": "pnpm --filter server validate:fixtures"

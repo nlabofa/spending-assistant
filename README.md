@@ -126,6 +126,7 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 |---|---|
 | `pnpm dev:server` | Start the server with reload |
 | `pnpm dev:mobile` | Start Expo |
+| `pnpm build:android` | Build and install a development build on a connected Android device or emulator |
 | `pnpm lint` | ESLint for server, shared and the app |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm validate:fixtures` | Check the fixture against the shared Zod schema |
