@@ -116,7 +116,9 @@ export async function categoriseTransaction(
         name: 'categorisation',
       }),
       // 0 = always take the most likely token. Classification should give the
-      // same answer for the same input; it also makes eval runs comparable.
+      // same answer for the same input, and eval runs become comparable. It is
+      // "as repeatable as possible", not a guarantee: a near-tie between two
+      // categories can still flip between runs (see txn_015).
       temperature: 0,
       // The answer is three short fields. A low cap bounds the cost of a runaway reply.
       maxOutputTokens: 200,

@@ -9,7 +9,8 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "validate:fixtures": "tsx scripts/validate-fixtures.ts",
-    "categorise:fixtures": "tsx scripts/categorise-fixtures.ts"
+    "categorise:fixtures": "tsx scripts/categorise-fixtures.ts",
+    "raw:categorise": "tsx scripts/raw-openai-categorise.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",
@@ -17,6 +18,7 @@
     "ai": "^7.0.183",
     "cors": "^2.8.6",
     "express": "^5.3.0",
+    "openai": "^7.65.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
