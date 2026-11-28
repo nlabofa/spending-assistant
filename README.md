@@ -131,7 +131,8 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm validate:fixtures` | Check the fixture against the shared Zod schema |
 | `pnpm categorise:fixtures` | Categorise every fixture with the model and print predicted vs labelled category and the agreement % (needs `OPENAI_API_KEY`; one model call per fixture) |
-| `pnpm --filter server raw:categorise [txn_id]` | Learning script: the same categorise call made with the raw `openai` package, with comments mapping each part to the AI SDK |
+| `pnpm --filter server openai:categorise [txn_id]` | Learning script: the same categorise call made with the raw `openai` package, with comments mapping each part to the AI SDK |
+| `pnpm --filter server langchain:categorise [txn_id]` | Learning script: the same call made with LangChain (`@langchain/openai`), with the same numbered comments as the raw `openai` one |
 
 ## Roadmap
 

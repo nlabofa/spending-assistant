@@ -2,8 +2,8 @@
  * The same categorise call as src/ai/categorise.ts, made with the raw `openai`
  * package instead of the AI SDK.
  *
- *   pnpm --filter server raw:categorise            # txn_004
- *   pnpm --filter server raw:categorise txn_015    # any fixture id
+ *   pnpm --filter server openai:categorise            # txn_004
+ *   pnpm --filter server openai:categorise txn_015    # any fixture id
  *
  * A learning script: nothing imports it and the app never uses it. Read it next
  * to src/ai/categorise.ts. Each numbered comment says which part of the AI SDK
