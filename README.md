@@ -141,6 +141,7 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 | M1 | Repo, Expo app, server with a health endpoint, fixtures |
 | **M2** | First structured-output call: `POST /categorise`, validated with Zod (this) |
 | M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit |
+| *Optional, after M3* | Tracing with Langfuse (AI SDK telemetry): see every step of a multi-step call. Why, and how it compares with other tools: [`evals/README.md`](evals/README.md#tools-why-promptfoo-and-where-langfuse-fits) |
 | M4 | Streaming chat UI on the phone, with tool status |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |
