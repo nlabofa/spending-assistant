@@ -11,8 +11,7 @@ export const MODEL_ID = 'gpt-4o-mini';
  *
  * This only builds a provider object. It makes no network call: nothing is sent
  * to OpenAI until the model is passed to generateText/streamText.
- *
- * TODO(M2): first use is POST /categorise (structured output with Output.object + Zod).
+ * First use: ai/categorise.ts (POST /categorise).
  */
 export function getModel(): LanguageModel | null {
   if (env.OPENAI_API_KEY === undefined) return null;

@@ -1,6 +1,6 @@
 # spending-assistant
 
-> **Work in progress: milestone M1 (base project).** No AI features yet.
+> **Work in progress: milestone M2 (first structured-output call).** The server can categorise a transaction; the app does not use it yet.
 > The name is a placeholder and will change.
 
 An AI spending assistant for Nigerian transactions. You ask a question in plain English ("How much did I spend on food in October?") in a React Native (Expo) app. A small TypeScript server uses an LLM to categorise transactions with structured output, calls tools that compute the real numbers in code, and streams the answer back to the phone. It runs on about 30 fake transactions in naira (₦).
@@ -12,12 +12,12 @@ This is a portfolio project, built one small milestone a week.
 - **The API key is never in the app.** Only `server/` reads `OPENAI_API_KEY`, from a gitignored `.env`. The phone only knows the server's URL. Every `EXPO_PUBLIC_*` value is bundled into the app and is public, so nothing secret goes there.
 - **Fake data only.** Every transaction, name, employer and masked account number in this repo is invented. There is no real bank or customer data here.
 
-## What exists today (M1)
+## What exists today (M2)
 
 | Part | What it does |
 |---|---|
 | `apps/mobile` | Expo SDK 58 app (TypeScript, Expo Router). Transactions list with ₦ amounts and category chips; Chat tab is a placeholder that shows whether the server is reachable. |
-| `server` | Express 5 + TypeScript. `GET /health` and `GET /transactions`. The AI SDK is installed and stubbed in `src/ai/model.ts`; nothing calls an LLM yet. |
+| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. Without `OPENAI_API_KEY` it returns 503 and everything else still works. |
 | `packages/shared` | Zod schemas, TypeScript types and the category list, imported by both the app and the server. |
 | `fixtures/transactions.json` | 32 fake NGN transactions, 1 Oct to 26 Nov 2026. |
 
@@ -130,13 +130,14 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 | `pnpm lint` | ESLint for server, shared and the app |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm validate:fixtures` | Check the fixture against the shared Zod schema |
+| `pnpm categorise:fixtures` | Categorise every fixture with the model and print predicted vs labelled category and the agreement % (needs `OPENAI_API_KEY`; one model call per fixture) |
 
 ## Roadmap
 
 | Milestone | What |
 |---|---|
-| **M1** | Repo, Expo app, server with a health endpoint, fixtures (this) |
-| M2 | First structured-output call: `POST /categorise`, validated with Zod |
+| M1 | Repo, Expo app, server with a health endpoint, fixtures |
+| **M2** | First structured-output call: `POST /categorise`, validated with Zod (this) |
 | M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit |
 | M4 | Streaming chat UI on the phone, with tool status |
 | M5 | Eval suite v1: 10 promptfoo cases |
