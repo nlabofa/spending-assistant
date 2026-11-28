@@ -139,7 +139,7 @@ The promptfoo sketch above then asserts on the flag instead of the category (fie
 **Plan:**
 
 - **M5:** add the uncertainty signal and the flag, mark ambiguous fixtures, and score with the metrics above.
-- **When the app connects to `/categorise`:** the review chips and the user's corrections, the adapted fix 2.
+- **M5b:** the server categorises on import and stores the result with the flag; the app shows the review chips and remembers the user's corrections (the adapted fix 2). See [Connecting categorisation to the app](../README.md#connecting-categorisation-to-the-app-m5b).
 
 ### M5 checklist for this case
 

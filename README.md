@@ -32,12 +32,15 @@ flowchart LR
   subgraph Server["server/ (Node + TS + Express 5, holds the API key)"]
     H["GET /health (M1)"]
     T["GET /transactions (M1)"]
-    C["POST /categorise (M2)"]
+    C["POST /categorise (M2)<br/>not used by the app yet"]
     CH["POST /chat (M3-M4)"]
     TL["Tools in code (M3)"]
+    IM["Import: categorise once (M5b)"]
+    RV["Save reviewed category (M5b)"]
   end
 
   F[("fixtures/transactions.json")]
+  ST[("Stored categories<br/>+ needs-review flag (M5b)")]
   S["packages/shared<br/>Zod schemas, types, categories"]
   O["OpenAI API<br/>gpt-4o-mini"]
   E["evals/ (M5-M7)"]
@@ -46,17 +49,29 @@ flowchart LR
   A --> T
   A -.-> CH
   CH -.-> TL
-  TL -.-> F
+  TL -. "hand labels (M3)" .-> F
   T --> F
   C -.-> O
   CH -.-> O
   E -.-> C
   E -.-> CH
+  F -.-> IM
+  IM -. "categoriseTransaction()" .-> O
+  IM -.-> ST
+  T -. "M5b" .-> ST
+  TL -. "M5b" .-> ST
+  A -. "review chip tap" .-> RV
+  RV -.-> ST
   S --> A
   S --> Server
+
+  classDef gap stroke-dasharray: 5 5
+  class C gap
 ```
 
 Solid lines exist now. Dotted lines arrive in later milestones.
+
+**The gap:** `POST /categorise` (dashed border) has no line from the app. Until M5b the app, and in M3 the chat tools, use the hand labels in the fixtures, and the endpoint only serves the evals. From M5b the server categorises on import and everything reads the stored categories. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b).
 
 ## Prerequisites
 
@@ -144,9 +159,49 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 | *Optional, after M3* | Tracing with Langfuse (AI SDK telemetry): see every step of a multi-step call. Why, and how it compares with other tools: [`evals/README.md`](evals/README.md#tools-why-promptfoo-and-where-langfuse-fits) |
 | M4 | Streaming chat UI on the phone, with tool status |
 | M5 | Eval suite v1: 10 promptfoo cases |
+| M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |
 | M7 | Evals in GitHub Actions, failing below a threshold |
 | M8 | Full README, failure cases, cost per query, 60-second demo |
+
+### Connecting categorisation to the app (M5b)
+
+**Today there is a gap.** `POST /categorise` works, but nothing in the app uses its answers. The transactions list shows the hand labels from `fixtures/transactions.json` (all 32 have one), and in M3 `get_spending` will sum those same labels. The endpoint's jobs until M5b are M2's learning goal (the first structured-output call) and being the target of the M5 evals.
+
+**How it works once connected.** In a real spending app the user never asks for categorisation; it runs in the background:
+
+1. New transactions arrive uncategorised (from a bank connection or SMS alerts; here, the fixtures with their labels ignored).
+2. The server categorises each one **once**, on import, with `categoriseTransaction()`, and stores the category with the M5 uncertainty flag.
+3. `GET /transactions` returns the stored categories, and the chat tools sum them in code.
+4. When the model was unsure (the [`txn_015` case](evals/README.md#decisions-november-2026)), the app shows review chips such as *Fuel (transport) · Cooking gas (utilities)*. The user's tap overwrites the stored category and is remembered for that merchant.
+
+**Why not other ways:**
+
+| Who triggers it | When | Verdict |
+|---|---|---|
+| Server, on import | Once per transaction | **Chosen.** Cheap, stable, realistic |
+| App calls `/categorise` | On mount or with a button | No. 32 paid calls on every launch, slower, and an ambiguous transaction like `txn_015` can change category between launches. The phone shouldn't drive AI work. |
+| Chat model calls it as a tool | During a question | No. Totals must come from stored, reviewed categories, not a fresh guess mid-answer |
+
+**Why after M5, not in M3:**
+
+- **M3 keeps the hand labels.** The totals are deterministic, so M3 only teaches tool calling: a wrong number is the tool's fault, not a categorisation flip.
+- **M5 adds the uncertainty flag.** Without it you would store guesses with no way to mark the unsure ones for review.
+- After M5b the fixture labels are only the ground truth for evals, which is what they're for.
+
+**Decided (November 2026):** M2 stays closed as the endpoint plus scripts. The PRD's "categories from the model" in the list (U1) and the "Categorise" action (5.1), first planned for M2, move here to M5b, built as the full pipeline instead of a button.
+
+**How P2 relates to M5b.** P2, bank-alert ingestion (extension, after M8), is a different layer of the same pipeline:
+
+| | P2: the parser | M5b: the store + review chips |
+|---|---|---|
+| Question it answers | "Turn this messy alert email into a transaction" | "This transaction exists. Categorise it once, keep it, let the user fix it" |
+| AI call | **New** structured-output endpoint: alert text → `Transaction` (amount, date, direction, narration, merchant) | **Existing** `categoriseTransaction()` from M2 |
+| Eval cases | Parsing: the right amount, date and direction from each alert format | Categorisation and ambiguity: the right category, unsure cases flagged |
+
+- **M5b comes first.** P2's "auto-categorised" step is M5b's categorise-on-import, and P2's de-duplication needs somewhere that keeps imported transactions, which is M5b's store.
+- With M5b in place, P2 is only a new source (email alerts instead of the fixtures) plus a parser. Its transactions land in the same store and get the uncertainty flag and review chips for free. An ambiguous TotalEnergies alert gets the same *Fuel · Cooking gas* chips as `txn_015`.
+- If P2 were pulled forward before M5b, it would have to build the store itself.
 
 ## Later
 
