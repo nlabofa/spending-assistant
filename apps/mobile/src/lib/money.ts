@@ -1,15 +1,3 @@
-/**
- * Formats integer kobo as naira, e.g. 1250000 -> "₦12,500.00".
- *
- * Hand-rolled instead of Intl.NumberFormat('en-NG', { currency: 'NGN' }) so the
- * output is identical on every Hermes build (some render "NGN" instead of "₦"),
- * and so the maths stays in integers.
- */
-export function formatNaira(amountKobo: number): string {
-  const sign = amountKobo < 0 ? '-' : '';
-  const abs = Math.abs(Math.trunc(amountKobo));
-  const naira = Math.floor(abs / 100);
-  const kobo = abs % 100;
-  const grouped = String(naira).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${sign}₦${grouped}.${String(kobo).padStart(2, '0')}`;
-}
+// Moved to packages/shared in M3 so the server's tool results use the same
+// formatter. Re-exported here so the app's imports stay unchanged.
+export { formatNaira } from '@spending-assistant/shared';

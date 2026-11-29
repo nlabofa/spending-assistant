@@ -1,4 +1,5 @@
 export { CATEGORIES, CATEGORY_LABELS, CategorySchema, type Category } from './categories';
+export { formatNaira } from './money';
 export {
   CategorisationSchema,
   CategoriseInputSchema,
