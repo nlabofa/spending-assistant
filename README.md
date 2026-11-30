@@ -334,6 +334,10 @@ pnpm --filter server openai:tool-call
 - With M5b in place, P2 is only a new source (email alerts instead of the fixtures) plus a parser. Its transactions land in the same store and get the uncertainty flag and review chips for free. An ambiguous TotalEnergies alert gets the same *Fuel · Cooking gas* chips as `txn_015`.
 - If P2 were pulled forward before M5b, it would have to build the store itself.
 
+## Findings log
+
+[`docs/findings.md`](docs/findings.md) records what went wrong while building this, why, and what changed: a reply cut off at the token cap, an answer about "overall" spending worked out from two categories, a chat screen stuck on "Thinking…", and more. Each entry ends with the lesson and the eval case it should become. It is updated in every milestone, and the M8 failure-cases section will be written from it.
+
 ## Later
 
 - [`evals/`](evals/README.md): promptfoo cases (M5), then a Python re-run script (M6) and a CI gate (M7).

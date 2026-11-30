@@ -10,6 +10,8 @@ Empty in M1. This folder will hold the checks that answer "how do you know it wo
 
 Cases come from `fixtures/transactions.json` (which carries hand-assigned category labels) plus hand-written questions whose expected answers are computed in code.
 
+> Every problem found while building, with its cause, fix and the eval case it should become, is in [`docs/findings.md`](../docs/findings.md). The case below is F1 there.
+
 ## Head start for M5: the `txn_015` flip
 
 Found in M2 (November 2026). Keep `txn_015` as an M5 case: it is the first known *ambiguous* case, the clearest example of why one run per case is not enough, and the reason the eval scores uncertainty and not only accuracy (see [Decisions](#decisions-november-2026) and [Revised approach](#revised-approach-design-for-ambiguity-not-case-by-case)).
