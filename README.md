@@ -12,6 +12,14 @@ This is a portfolio project, built one small milestone a week.
 - **The API key is never in the app.** Only `server/` reads `OPENAI_API_KEY`, from a gitignored `.env`. The phone only knows the server's URL. Every `EXPO_PUBLIC_*` value is bundled into the app and is public, so nothing secret goes there.
 - **Fake data only.** Every transaction, name, employer and masked account number in this repo is invented. There is no real bank or customer data here.
 
+## The design rule for tools
+
+> **If answering needs a loop, a sort, a sum or a comparison over data, put it inside a tool.** The model should make a small number of decisions (which tool, which arguments) and then explain a result, not orchestrate dozens of calls. Each extra call is another place for it to skip, mis-copy or run out of room.
+
+Where this came from: asked for the biggest spending category, the model had one tool that totals a single category. It either tried a call per category and was cut off at the token cap, or answered from the two categories it had already checked and called that "overall" ([findings F5 and F7](docs/findings.md#the-tool-loop)). The same loop run in code is one call, cannot skip a category, and does the comparison itself.
+
+It is the tool-design half of the principle this project is built on: code does the maths and detection; the model reads messy input, explains, and reasons across tools.
+
 ## What exists today (M3)
 
 | Part | What it does |

@@ -10,7 +10,7 @@ Empty in M1. This folder will hold the checks that answer "how do you know it wo
 
 Cases come from `fixtures/transactions.json` (which carries hand-assigned category labels) plus hand-written questions whose expected answers are computed in code.
 
-> Every problem found while building, with its cause, fix and the eval case it should become, is in [`docs/findings.md`](../docs/findings.md). The case below is F1 there.
+> Every problem found while building, with its cause, fix and the eval case it should become, is in [`docs/findings.md`](../docs/findings.md). The case below is [F1](../docs/findings.md#f1-the-same-transaction-gets-different-categories-on-different-runs) there, and the self-reported confidence problem is [F2](../docs/findings.md#f2-the-models-own-confidence-score-says-nothing).
 
 ## Head start for M5: the `txn_015` flip
 

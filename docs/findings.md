@@ -33,12 +33,9 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 | [F7](#f7-a-question-about-all-spending-was-answered-from-two-categories) | A question about all spending was answered from two categories | Tools | M4 | Stopgap (P1) |
 | [F8](#f8-the-conversation-history-comes-from-the-client-so-it-can-be-forged) | The conversation history comes from the client, so it can be forged | Security | M4 | By design |
 | [F9](#f9-a-streamed-run-had-no-way-to-report-that-it-ended-without-an-answer) | A streamed run had no way to report that it ended without an answer | Streaming | M4 | Fixed |
-| [F10](#f10-two-copies-of-the-ai-package-were-installed) | Two copies of the `ai` package were installed | Dependencies | M4 | Fixed |
-| [F11](#f11-a-test-asserted-how-the-sdk-loops-and-was-wrong) | A test asserted how the SDK loops, and was wrong | Tests | M4 | Fixed; one part unexplained |
-| [F12](#f12-retry-after-a-stopped-question-answers-both-questions) | Retry after a stopped question answers both questions | App | M4 | Open (accepted) |
-| [F13](#f13-the-server-did-not-see-a-key-added-after-it-started) | The server did not see a key added after it started | Tooling | M2 | Explained |
-| [F14](#f14-freeing-a-port-killed-the-emulator) | Freeing a port killed the emulator | Tooling | M4 | Explained |
-| [F15](#f15-open-observations) | Open observations (token counts, latency) | Model | M3 | Unexplained |
+| [F10](#f10-a-test-asserted-how-the-sdk-loops-and-was-wrong) | A test asserted how the SDK loops, and was wrong | Tests | M4 | Fixed; one part unexplained |
+| [F11](#f11-retry-after-a-stopped-question-answers-both-questions) | Retry after a stopped question answers both questions | App | M4 | Open (accepted) |
+| [F12](#f12-open-observations) | Open observations (token counts, latency) | Model | M3 | Unexplained |
 
 ---
 
@@ -71,7 +68,7 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 - **Lesson:** the model writes for a generic chat window unless told what the screen can render. Give it the exact words you want shown.
 - **Eval case:** the answer contains no `*` or `#`, and no category id with an underscore removed.
 
-### F15. Open observations
+### F12. Open observations
 
 Seen but not investigated. Recorded so they are not forgotten.
 
@@ -109,6 +106,7 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Fix (stopgap):** a prompt rule: `get_spending` covers one category at a time; for totals across categories, say so and ask which category; never describe one category as overall spending. On the phone both questions now get "I can only total one category at a time…".
 - **Fix (planned):** a tool that totals across categories, for example an optional `category` or a per-category summary. Code does the comparison; the model reports it.
 - **Lesson:** when a question does not fit the tools, a model tends to answer a nearby question it can answer, in a confident voice. A prompt can make it decline; only a tool can make it right. Wrong-but-plausible is worse than a refusal, because nobody notices.
+- **Rule that came out of it:** if answering needs a loop, a sort, a sum or a comparison over data, put it inside a tool. The model should make a small number of decisions (which tool, which arguments) and then explain a result, not orchestrate dozens of calls. Each extra call is another place for it to skip, mis-copy or run out of room. It is now [the design rule for tools](../README.md#the-design-rule-for-tools) in the README.
 - **Eval case:** "Which category did I spend most on?" and "Which month did I spend the most?" must not name a winner unless a tool result supports it. After P1: the named category matches the totals computed in code.
 
 ---
@@ -133,7 +131,7 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Lesson:** with streaming, errors have two shapes. Before the first chunk they are ordinary HTTP errors (400, 503). After it they must travel inside the stream, and "checks after the answer" can only report, not prevent.
 - **Eval case:** unit tests cover the cut-off and step-limit cases. A provider failure mid-stream has not been forced yet.
 
-### F12. Retry after a stopped question answers both questions
+### F11. Retry after a stopped question answers both questions
 
 - **Status:** Open, accepted for now.
 - **Seen:** by hand. "Groceries in October?" was stopped before it answered. The next question, "Health in October?", was answered for groceries and health together.
@@ -157,7 +155,7 @@ Seen but not investigated. Recorded so they are not forgotten.
 
 ---
 
-## Schemas, dependencies and tests
+## Schemas and tests
 
 ### F3. `POST /categorise` rejected a whole transaction
 
@@ -167,15 +165,7 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Fix:** `CategoriseInputSchema` in [`packages/shared/src/categorisation.ts`](../packages/shared/src/categorisation.ts) wraps the picked shape in a plain `z.object(...)`, so extra fields are stripped instead of rejected.
 - **Lesson:** strict schemas are right for model output (nothing unexpected gets through) and often wrong for request input (callers send more than you need). Decide per boundary.
 
-### F10. Two copies of the `ai` package were installed
-
-- **Status:** Fixed.
-- **Seen:** after adding `@ai-sdk/react` to the app, a second `ai` appeared under `node_modules/@ai-sdk/react/node_modules`.
-- **Cause:** `@ai-sdk/react` pins an exact `ai` version. Its latest release wanted 7.0.184; the repo was on 7.0.183.
-- **Fix:** `@ai-sdk/react` is pinned to 4.0.188 in `apps/mobile/package.json`, the release that depends on `ai` 7.0.183.
-- **Lesson:** `ai` and `@ai-sdk/react` must be upgraded together. Two copies mean a bigger bundle and types that do not match across the boundary.
-
-### F11. A test asserted how the SDK loops, and was wrong
+### F10. A test asserted how the SDK loops, and was wrong
 
 - **Status:** Fixed. One part unexplained.
 - **Seen:** a new test expected a cut-off reply to cause exactly one model request, as in the real run in F5. With the scripted mock it made three.
@@ -183,23 +173,6 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Fix:** the assertion was removed. The test now checks the thing that matters: the user gets the fallback sentence.
 - **Unexplained:** why the real run stopped after one step and the mock continued to the step limit.
 - **Lesson:** test your own guarantees ("the user always gets text"), not the library's mechanics. A mock that returns hand-written replies is only as faithful as the replies.
-
----
-
-## Tooling
-
-### F13. The server did not see a key added after it started
-
-- **Seen:** `POST /categorise` returned 503 `ai_disabled` although `.env` existed.
-- **Cause:** `server/src/env.ts` reads `.env` once, at startup. The server had been started before the file was created, and `tsx watch` restarts on source changes, not on `.env` changes.
-- **Fix:** restart the server after changing `.env`.
-
-### F14. Freeing a port killed the emulator
-
-- **Seen:** the Android emulator exited while Metro was being restarted.
-- **Cause:** the command used to free port 8081 killed every process with a connection on that port. The emulator had one, to Metro.
-- **Fix:** stop Metro by its own process, not by "everything on the port".
-- **Lesson:** "who is listening on this port" and "who is connected to this port" are different questions.
 
 ---
 
