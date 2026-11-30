@@ -21,7 +21,9 @@ import {
   generateText,
   isStepCount,
   type LanguageModel,
+  type ModelMessage,
   type StepResult,
+  streamText,
   type ToolSet,
 } from 'ai';
 
@@ -217,26 +219,39 @@ export function formatChatStep(step: ChatStep): string[] {
   return lines;
 }
 
-/** Answers one question, calling tools as needed, within MAX_STEPS model requests. */
-export async function answerQuestion({
+/**
+ * Everything the loop needs that does NOT depend on how the answer is delivered.
+ *
+ * generateText (one JSON body, POST /chat) and streamText (chunks as they are
+ * produced, POST /chat/stream) take the same options. Building them in one
+ * place means the controls from M3 (the allowlist, the step limit, the step
+ * log, the prompt) cannot drift apart between the two routes: streaming changes
+ * how the answer travels, not what the model is allowed to do.
+ */
+function buildLoopSettings({
   model,
   transactions,
-  question,
-  now = new Date(),
+  now,
   onStep,
-}: AnswerQuestionOptions): Promise<ChatOutcome> {
+}: {
+  model: LanguageModel;
+  transactions: readonly Transaction[];
+  now: Date;
+  onStep: ((step: ChatStep) => void) | undefined;
+}) {
   const range = dataRange(transactions);
   const steps: ChatStep[] = [];
 
-  try {
-    const result = await generateText({
+  return {
+    /** Filled in as the run progresses; read it after (or during) the run. */
+    steps,
+    settings: {
       model,
       instructions: buildChatInstructions(lagosDate(now), range.from, range.to),
-      prompt: question,
       tools: onlyAllowedTools(createSpendingTools(transactions)),
 
-      // The loop. Without stopWhen, generateText makes one request and returns
-      // the tool call unanswered (finish reason "tool-calls"). With it, the SDK
+      // The loop. Without stopWhen, the SDK makes one request and returns the
+      // tool call unanswered (finish reason "tool-calls"). With it, the SDK
       // runs the tool, appends the result to the conversation and calls the
       // model again, until the model answers in text or MAX_STEPS is reached.
       stopWhen: isStepCount(MAX_STEPS),
@@ -248,21 +263,41 @@ export async function answerQuestion({
 
       // Step logging. The SDK calls this after every model request (and after
       // any tools that step asked for have run), before it starts the next one.
-      onStepEnd: (step) => {
+      onStepEnd: (step: StepResult<ToolSet>) => {
         const chatStep = toChatStep(step, steps.length + 1);
         steps.push(chatStep);
         onStep?.(chatStep);
       },
-    });
+    },
+  };
+}
+
+/** A successful call to a tool that is not on the allowlist. Should never exist. */
+function findDisallowedCall(steps: readonly ChatStep[]): ChatToolCall | undefined {
+  return steps
+    .flatMap((step) => step.toolCalls)
+    .find((call) => call.error === null && !isAllowedToolName(call.toolName));
+}
+
+/** Answers one question, calling tools as needed, within MAX_STEPS model requests. */
+export async function answerQuestion({
+  model,
+  transactions,
+  question,
+  now = new Date(),
+  onStep,
+}: AnswerQuestionOptions): Promise<ChatOutcome> {
+  const { settings, steps } = buildLoopSettings({ model, transactions, now, onStep });
+
+  try {
+    const result = await generateText({ ...settings, prompt: question });
 
     const toolCalls = steps.flatMap((step) => step.toolCalls);
 
     // Second check, after the fact. onlyAllowedTools() should make this
     // impossible, so if it ever fires, something in our setup is wrong and we
     // refuse to return an answer built on a tool we did not approve.
-    const executedDisallowed = toolCalls.find(
-      (call) => call.error === null && !isAllowedToolName(call.toolName),
-    );
+    const executedDisallowed = findDisallowedCall(steps);
     if (executedDisallowed !== undefined) {
       throw new ChatError(
         'tool_not_allowed',
@@ -298,4 +333,83 @@ export async function answerQuestion({
     }
     throw new ChatError('model_call_failed', 'The model call failed');
   }
+}
+
+/** What a streamed run amounted to, reported once the stream has finished. */
+export type StreamSummary = {
+  stepCount: number;
+  toolCallCount: number;
+  /** True when the loop was cut off while the model still wanted to call tools. */
+  hitStepLimit: boolean;
+  /** Set if a tool outside the allowlist ran. Should never happen; logged loudly. */
+  disallowedTool: string | null;
+  usage: ChatUsage;
+};
+
+export type StreamAnswerOptions = {
+  model: LanguageModel;
+  transactions: readonly Transaction[];
+  /** The conversation so far, already cleaned by toModelHistory(). */
+  messages: ModelMessage[];
+  now?: Date;
+  onStep?: (step: ChatStep) => void;
+  /** Called once, after the last chunk. */
+  onEnd?: (summary: StreamSummary) => void;
+  /** Called if the provider call fails mid-stream. Gets a ChatError, never the raw error. */
+  onError?: (error: ChatError) => void;
+};
+
+/**
+ * The same loop as answerQuestion(), but streamed.
+ *
+ * Three differences worth knowing:
+ *
+ *  1. It returns immediately. generateText resolves when the whole answer
+ *     exists; streamText hands back a stream at once and the work happens as
+ *     the caller reads it. So there is no `await` here and no try/catch: a
+ *     failure arrives later, through `onError`.
+ *  2. It takes `messages` (a conversation) where answerQuestion takes one
+ *     `prompt`, because the app can ask follow-up questions.
+ *  3. Checks that run "after the answer" cannot take the answer back: by the
+ *     time the stream ends, the text is already on the phone. The allowlist
+ *     filter (before the request) is therefore the control that matters here;
+ *     the after-the-fact check can only report.
+ */
+export function streamAnswer({
+  model,
+  transactions,
+  messages,
+  now = new Date(),
+  onStep,
+  onEnd,
+  onError,
+}: StreamAnswerOptions) {
+  const { settings, steps } = buildLoopSettings({ model, transactions, now, onStep });
+
+  return streamText({
+    ...settings,
+    messages,
+
+    onEnd: (event) => {
+      onEnd?.({
+        stepCount: steps.length,
+        toolCallCount: steps.reduce((count, step) => count + step.toolCalls.length, 0),
+        hitStepLimit: event.finishReason === 'tool-calls',
+        disallowedTool: findDisallowedCall(steps)?.toolName ?? null,
+        usage: {
+          inputTokens: event.totalUsage.inputTokens ?? null,
+          outputTokens: event.totalUsage.outputTokens ?? null,
+        },
+      });
+    },
+
+    // Only the status code leaves the server, as in answerQuestion().
+    onError: ({ error }) => {
+      const status =
+        APICallError.isInstance(error) && error.statusCode !== undefined
+          ? `status ${error.statusCode}`
+          : 'no status';
+      onError?.(new ChatError('model_call_failed', `The model provider request failed (${status})`));
+    },
+  });
 }

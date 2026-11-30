@@ -61,3 +61,35 @@ export const ChatResponseSchema = z.object({
   usage: ChatUsageSchema,
 });
 export type ChatResponse = z.infer<typeof ChatResponseSchema>;
+
+/**
+ * POST /chat/stream (M4): the streaming endpoint the app's useChat hook calls.
+ *
+ * useChat keeps the conversation on the phone and sends ALL of it with every
+ * request, as "UI messages": each has a role and a list of `parts` (text parts,
+ * tool parts, ...). The server is stateless, so this list is the conversation.
+ *
+ * That makes the list untrusted input, like any request body. The schema only
+ * accepts the two roles a client may speak for (never "system"), and the server
+ * reads only the text parts (see server/src/ai/history.ts).
+ */
+
+/** How many recent messages the server passes to the model. Older ones are dropped. */
+export const MAX_CHAT_HISTORY = 20;
+
+/** Upper bound on what a client may send at all, so a huge body is rejected early. */
+export const MAX_CHAT_MESSAGES_IN_REQUEST = 200;
+
+export const ChatUiMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  // Loose: parts have many shapes (text, tool calls, step markers) and the AI
+  // SDK may add more. We only require that each one says what type it is.
+  parts: z.array(z.looseObject({ type: z.string() })),
+});
+export type ChatUiMessage = z.infer<typeof ChatUiMessageSchema>;
+
+export const ChatStreamRequestSchema = z.object({
+  // Not strict: useChat also sends its own fields (id, trigger), which we ignore.
+  messages: z.array(ChatUiMessageSchema).min(1).max(MAX_CHAT_MESSAGES_IN_REQUEST),
+});
+export type ChatStreamRequest = z.infer<typeof ChatStreamRequestSchema>;

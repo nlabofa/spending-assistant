@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
 
-import { ChatRequestSchema, type ChatResponse, type Transaction } from '@spending-assistant/shared';
-import type { LanguageModel } from 'ai';
+import {
+  ChatRequestSchema,
+  ChatStreamRequestSchema,
+  type ChatResponse,
+  type Transaction,
+} from '@spending-assistant/shared';
+import { type LanguageModel, pipeUIMessageStreamToResponse, toUIMessageStream } from 'ai';
 import { Router } from 'express';
 
-import { answerQuestion, ChatError, formatChatStep } from '../ai/chat';
+import { answerQuestion, ChatError, formatChatStep, streamAnswer } from '../ai/chat';
+import { toModelHistory } from '../ai/history';
 
 /**
  * POST /chat
@@ -98,6 +104,90 @@ export function createChatRouter(
       }
       throw error; // unknown bug: let Express's error handler return a 500
     }
+  });
+
+  /**
+   * POST /chat/stream (M4)
+   *
+   * Body: { messages: UIMessage[] }, the whole conversation, as useChat sends it.
+   * 200: a stream of Server-Sent Events (content-type text/event-stream). Each
+   *      event is one line, `data: {json}`, and the JSON is a typed chunk:
+   *
+   *        {"type":"start"}                                   a new assistant message
+   *        {"type":"tool-input-available","toolName":...}     the model asked for a tool
+   *        {"type":"tool-output-available","output":...}      our code ran it
+   *        {"type":"text-delta","delta":"You spent"}          a piece of the answer
+   *        {"type":"finish"}                                  the message is complete
+   *
+   *      then `data: [DONE]`. useChat reads these and builds the message for us.
+   * 400 / 503: as for POST /chat, as ordinary JSON, because nothing has been
+   *      streamed yet.
+   *
+   * After the first chunk is sent the status code is already 200 and cannot
+   * change, so a failure mid-answer travels inside the stream as an
+   * {"type":"error"} chunk instead.
+   */
+  router.post('/chat/stream', (req, res) => {
+    // 1. Validate the shape, then reduce the client's history to plain text.
+    const parsed = ChatStreamRequestSchema.safeParse(req.body);
+    const history = parsed.success ? toModelHistory(parsed.data.messages) : null;
+    if (!parsed.success || history === null || !history.ok) {
+      res.status(400).json({
+        error: 'invalid_request',
+        message:
+          history !== null && !history.ok
+            ? history.message
+            : 'Body must be { "messages": [{ role, parts }] } with roles "user" or "assistant"',
+      });
+      return;
+    }
+
+    const model = getModel();
+    if (model === null) {
+      res.status(503).json({
+        error: 'ai_disabled',
+        message: 'OPENAI_API_KEY is not set on the server',
+      });
+      return;
+    }
+
+    const requestId = randomUUID().slice(0, 8);
+    const log = (line: string) => console.log(`[chat ${requestId}] ${line}`);
+    const startedAt = Date.now();
+    log(`stream question: ${JSON.stringify(history.question)} (${history.messages.length} message(s) of history)`);
+
+    // 2. Start the loop. This returns at once; the model call happens as the
+    // response is read. Same controls and same step log as POST /chat.
+    const result = streamAnswer({
+      model,
+      transactions,
+      messages: history.messages,
+      onStep: (step) => formatChatStep(step).forEach(log),
+      onEnd: (summary) => {
+        if (summary.disallowedTool !== null) {
+          console.error(`[chat ${requestId}] ALERT: tool "${summary.disallowedTool}" ran but is not on the allowlist`);
+        }
+        log(
+          `done: ${summary.stepCount} step(s), ${summary.toolCallCount} tool call(s), ` +
+            `${summary.usage.inputTokens ?? '?'} in / ${summary.usage.outputTokens ?? '?'} out tokens, ` +
+            `${Date.now() - startedAt} ms${summary.hitStepLimit ? ', HIT STEP LIMIT' : ''}`,
+        );
+      },
+      onError: (error) => log(`failed: ${error.code} after ${Date.now() - startedAt} ms`),
+    });
+
+    // 3. Translate and send. Two layers, both from the AI SDK:
+    //    toUIMessageStream            model events → the typed chunks above
+    //    pipeUIMessageStreamToResponse  chunks → `data: ...` lines on an Express response
+    void pipeUIMessageStreamToResponse({
+      response: res,
+      stream: toUIMessageStream({
+        stream: result.stream,
+        // What the phone is told when the stream fails. Never the raw error:
+        // provider errors can echo the request, including the system prompt.
+        onError: () => 'The assistant could not answer right now. Please try again.',
+      }),
+    });
   });
 
   return router;
