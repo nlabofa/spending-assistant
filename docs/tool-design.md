@@ -1,6 +1,6 @@
 # Tool design: questions asked while building
 
-Questions that came up while building the tool loop (M3–M4), with the answers as they were given at the time, kept word for word. They explain the thinking behind [the design rule for tools](../README.md#the-design-rule-for-tools) in the README. Q4 covers the limits around the loop and conversation history.
+Questions that came up while building the tool loop (M3–M4), with the answers as they were given at the time, kept word for word. They explain the thinking behind [the design rule for tools](../README.md#the-design-rule-for-tools) in the README. Q4 covers the limits around the loop and conversation history, and Q5 covers answer length and tone.
 
 The background: with one tool, `get_spending(category, from, to)`, the question "Most expensive spend cat?" made the model try one call per category until its reply was cut off, and "Month I spent the most?" was answered from two categories as if it were all spending. Both are in the [findings log](findings.md#the-tool-loop) as F5 and F7. A prompt rule now makes the model decline such questions; the tool change that lets it answer them comes with P1.
 
@@ -150,3 +150,43 @@ Those class names are from the older Python API the course uses; current LangCha
 - **Never let a summary carry numbers.** If we add summarising, the summary is for context ("the user has been asking about transport") and amounts still come from a fresh tool call. That is the same reason we drop client-sent tool results today.
 - **Make the last step answer-only when steps go up.** This is the improvement worth making, and P1 is the natural place, since three tools will need a higher step limit.
 - **Treat a rolling summary as optional and late.** It is a good interview topic, but it adds a model call per long conversation and a new thing to evaluate. After M8, or as part of the eval work if long conversations show up as failures.
+
+---
+
+## Q5. Is the output cap the reason the answers are so direct? Would raising the temperature, or the output tokens, tune that? Niche LLM apps often feel rigid like this, and ours does too.
+
+It isn't the output cap, and temperature wouldn't fix it. The answers are short because the system prompt tells the model to be: "Keep the answer to one or two sentences and mention the period and category you used."
+
+What each setting does:
+
+| Setting | What it controls | Effect on "rigid" answers |
+|---|---|---|
+| Output cap (`maxOutputTokens`) | A hard cut-off. The model is not told the number and does not write towards it | None, until an answer is long enough to be cut. 400 tokens is about 300 words, far more than we use |
+| Temperature | How much randomness there is in word choice | More varied wording between runs, not longer or warmer. It also makes tool arguments less repeatable, which is why we keep it at 0 |
+| System prompt | What the model is asked to do: length, tone, what to include | This is the lever |
+
+So raising the cap changes nothing today, and raising temperature would trade reliability for variety without making the answers feel less terse.
+
+### Why niche apps feel this way
+
+It is usually deliberate, for the reasons we have been applying:
+
+- **Less text means less room to be wrong.** Every extra sentence is something the model could invent. A one-line answer that quotes a tool result is easy to check.
+- **Predictable output is easier to evaluate.** "Contains ₦18,500.00 and names the period" can be asserted in M5. "Was friendly and insightful" needs a model-graded rubric.
+- **Cost and speed**, a little.
+
+The price is the feel you noticed: correct, but like a receipt.
+
+### How to loosen it without losing the grounding
+
+All of these are prompt changes, plus one UI option:
+
+- **Allow a little more length**, for example two to four sentences.
+- **Let it add one observation, drawn only from the tool result.** The result already lists the transactions, so "across three purchases, the largest was ₦7,200.00 at Chicken Republic" is still grounded.
+- **Give it a tone line**, such as "friendly and plain, like a helpful bank app".
+- **Let it suggest one follow-up** it can answer ("Want me to compare that with November?").
+- **Show detail in the UI, not in prose.** The app already has the transaction list from the tool part; it could render those rows under the answer. That adds richness with no extra model text at all.
+
+The rule that stays fixed: any amount in the answer must come from a tool result, quoted as returned.
+
+One caution on the observation idea: "the largest was…" is a comparison by the model, which the design rule says belongs in code. Over three rows the risk is small, but the cleaner version is to have the tool return fields such as the largest transaction, and let the model mention them.
