@@ -174,7 +174,7 @@ The two kinds overlap (observability platforms have eval features too), but the 
 
 | Tool | Strengths | Weaknesses |
 |---|---|---|
-| **Langfuse** (optional, after M3) | Open source and self-hostable. Works with all three ways this repo calls the model: the AI SDK (through its built-in OpenTelemetry telemetry, which is why the AI SDK docs recommend it), the raw `openai` package and LangChain. It's not LangChain-only. Also does prompt management, datasets and scores. | One more service to run: a cloud account, or self-hosting several components (check the current self-host requirements). Its evals are less suited to a CI pass/fail gate than promptfoo's. Traces contain the prompt data, so it needs self-hosting or redaction once real transactions are involved. |
+| **Langfuse** (optional, with M8) | Open source and self-hostable. Works with all three ways this repo calls the model: the AI SDK (through its built-in OpenTelemetry telemetry, which is why the AI SDK docs recommend it), the raw `openai` package and LangChain. It's not LangChain-only. Also does prompt management, datasets and scores. | One more service to run: a cloud account, or self-hosting several components (check the current self-host requirements). Its evals are less suited to a CI pass/fail gate than promptfoo's. Traces contain the prompt data, so it needs self-hosting or redaction once real transactions are involved. |
 | **LangSmith** | Made by LangChain, so the smoothest experience with LangChain. Polished tracing and eval UI. Also works without LangChain. | Hosted and closed-source. The best integration is reserved for LangChain, which the app doesn't use. Data leaves your infrastructure. |
 | **Braintrust** | Strong eval workflow: experiments compared side by side, scoring library (`autoevals`), good UI. Popular with startups. | Hosted and commercial. More platform than this project needs right now. |
 | **Arize Phoenix** | Open source, built on OpenTelemetry, runs locally. Tracing plus evals. | Leans towards Python. Less widespread in TypeScript projects than Langfuse. |
@@ -187,3 +187,5 @@ The two kinds overlap (observability platforms have eval features too), but the 
 - **It's open source and self-hostable.** That matters for a finance app once the data stops being fake.
 
 Not before M3: with one single-step call (`/categorise`), the scripts in `server/scripts/` already show everything a trace would.
+
+**Timing (decided November 2026): with M8, not straight after M3.** M3 shipped a step log (tool name, arguments, result and tokens per step, in the server log and in the `POST /chat` response), which is enough for one tool. Traces earn their setup cost later: for the cost per query in the M8 write-up, and sooner if a multi-tool answer becomes hard to debug from the log.

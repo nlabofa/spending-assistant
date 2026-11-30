@@ -286,12 +286,13 @@ pnpm --filter server openai:tool-call
 | M1 | Repo, Expo app, server with a health endpoint, fixtures |
 | M2 | First structured-output call: `POST /categorise`, validated with Zod |
 | **M3** | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` (this) |
-| *Optional, after M3* | Tracing with Langfuse (AI SDK telemetry): see every step of a multi-step call. Why, and how it compares with other tools: [`evals/README.md`](evals/README.md#tools-why-promptfoo-and-where-langfuse-fits) |
 | M4 | Streaming chat UI on the phone, with tool status |
+| P1 | "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". Adds `get_balance` and `get_upcoming_bills` next to `get_spending` on the same allowlist, with the afford calculation in code. An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |
 | M7 | Evals in GitHub Actions, failing below a threshold |
+| *Optional, with M8* | Tracing with Langfuse (AI SDK telemetry): see every step of a multi-step call, and read the cost per query from real traces. Moved here from "after M3" (decided November 2026): the M3 step log covers one tool, and M8 is where cost per query is written up. It can be pulled in earlier if a multi-tool answer is hard to debug from the log. Why, and how it compares with other tools: [`evals/README.md`](evals/README.md#tools-why-promptfoo-and-where-langfuse-fits) |
 | M8 | Full README, failure cases, cost per query, 60-second demo |
 
 ### Connecting categorisation to the app (M5b)
