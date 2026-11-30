@@ -20,6 +20,19 @@ Where this came from: asked for the biggest spending category, the model had one
 
 It is the tool-design half of the principle this project is built on: code does the maths and detection; the model reads messy input, explains, and reasons across tools.
 
+**One refinement: design the tool around dimensions, not questions.** "Biggest category", "month I spent the most", "top merchant", "how many Bolt rides" and "largest single purchase" look like five loops. They are one operation with different settings: filter some transactions, group them, compute something, sort. So one tool takes those settings as parameters, and you do not write a tool per loop:
+
+| Parameter | Values | Covers |
+|---|---|---|
+| Filters | date range, category, merchant, minimum amount (all optional) | "on Bolt", "in October", "over ₦10,000" |
+| `groupBy` | `category`, `month`, `merchant`, or none | "per category", "per month" |
+| Measure | `sum`, `count`, `max` | "how much", "how many", "largest" |
+| Sort and limit | top N | "biggest", "top three" |
+
+The model picks the settings; the loop, the sort and the comparison run in code. This tool is planned with P1. Until then a prompt rule makes the model decline questions that need totals across categories.
+
+The full reasoning, as questions and answers from the build (who should run the loop, why not a tool per loop, when text-to-SQL would come in, and what handles everything else): [`docs/tool-design.md`](docs/tool-design.md).
+
 ## What exists today (M3)
 
 | Part | What it does |
@@ -295,7 +308,7 @@ pnpm --filter server openai:tool-call
 | M2 | First structured-output call: `POST /categorise`, validated with Zod |
 | **M3** | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` (this) |
 | M4 | Streaming chat UI on the phone, with tool status |
-| P1 | "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". Adds `get_balance` and `get_upcoming_bills` next to `get_spending` on the same allowlist, with the afford calculation in code. An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
+| P1 | "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". Adds `get_balance` and `get_upcoming_bills` next to `get_spending` on the same allowlist, with the afford calculation in code. Also replaces the one-category limit with a parameterised spending query (filters, `groupBy`, measure, top N), so questions such as "biggest category" or "top merchant" are answered in code ([why](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |

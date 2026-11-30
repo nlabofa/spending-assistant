@@ -1,0 +1,98 @@
+# Tool design: questions asked while building
+
+Questions that came up while building the tool loop (M3–M4), with the answers as they were given at the time, kept word for word. They explain the thinking behind [the design rule for tools](../README.md#the-design-rule-for-tools) in the README.
+
+The background: with one tool, `get_spending(category, from, to)`, the question "Most expensive spend cat?" made the model try one call per category until its reply was cut off, and "Month I spent the most?" was answered from two categories as if it were all spending. Both are in the [findings log](findings.md#the-tool-loop) as F5 and F7. A prompt rule now makes the model decline such questions; the tool change that lets it answer them comes with P1.
+
+---
+
+## Q1. Why a different tool? Couldn't the existing tool be used, even if it means looping through all the categories? Isn't that the same logic a second tool would use?
+
+You're right that the logic is the same: add up each category, then compare. The difference is who runs that loop. With today's tool the model runs it, one tool call per category; with a totals tool our code runs it, in one call.
+
+You're also right that it doesn't have to be a second tool. Making `category` optional on `get_spending` ("leave it out to get every category") would do the same job, and I'd lean that way: fewer tools means fewer chances for the model to pick the wrong one.
+
+What moving the loop into code buys:
+
+| | Model loops over `get_spending` | Code loops, one call |
+|---|---|---|
+| Tool calls for "biggest category, Oct vs Nov" | 28 (14 categories × 2 months) | 1 or 2 |
+| Output tokens to write the calls | about 1,000 (36 each) | about 40 |
+| Input tokens for step 2 | every result re-sent, with transaction lists: several thousand | one compact table |
+| Who finds the maximum | the model, comparing 28 numbers | code |
+| Who guarantees no category is skipped | nobody | code, by construction |
+
+Three things follow from that table:
+
+- **Cost and speed.** Every call is written by the model token by token and every result is sent back to it. That is why it hit the 400-token cap half-way through. We could raise the cap and it would often work, but each such question would cost roughly ten times a normal one.
+- **Correctness.** Picking the largest of 28 amounts is arithmetic, and the project's rule is that code does the maths. Models do slip on comparisons across long lists, and nothing would tell you when it happened.
+- **Completeness.** The model has to remember to ask for all 14 categories. What you saw on the phone is the realistic failure: it checked the two categories already in the conversation and called that "overall". Code cannot forget a category.
+
+The general rule this illustrates: if answering needs a loop, a sort, a sum or a comparison over data, put it inside a tool. The model should make a small number of decisions (which tool, which arguments) and then explain a result, not orchestrate dozens of calls. Each extra call is another place for it to skip, mis-copy or run out of room.
+
+When looping through the existing tool is fine: a handful of calls where the model is combining different things, such as October versus November for one category. That is two calls and it handled it correctly every time.
+
+---
+
+## Q2. Was the prompt stopgap the optional-category fix, or something different? And what about loops that are not about categories: in production there will be dynamic cases outside the tool. Do we keep creating a separate tool for every loop?
+
+The stopgap and the optional-category fix are two different things, and only the stopgap exists today.
+
+- **Stopgap (built in batch 3):** one sentence in the system prompt telling the model that `get_spending` covers one category at a time, and to say so and ask which category. No tool or code changed. The model still cannot answer the question; it now declines honestly.
+- **P1 fix (not built):** a change to the tools so the question can be answered. Your understanding is right: that could be an optional `category` on the existing tool or a separate tool.
+
+On your main question: no, you don't create a tool per loop. You create a tool per kind of data and give it parameters that cover a family of questions.
+
+### Design the tool around dimensions, not questions
+
+"Biggest category", "month I spent the most", "top merchant", "how many Bolt rides", "largest single purchase" look like five loops. They are one operation with different settings: filter some transactions, group them by something, compute something, sort.
+
+So one tool can take:
+
+| Parameter | Values | Covers |
+|---|---|---|
+| Filters | date range, category, merchant, minimum amount (all optional) | "on Bolt", "in October", "over ₦10,000" |
+| `groupBy` | `category`, `month`, `merchant`, or none | "per category", "per month" |
+| Measure | `sum`, `count`, `max` | "how much", "how many", "largest" |
+| Sort and limit | top N | "biggest", "top three" |
+
+The model's job stays small: pick the settings. The loop, the sort and the comparison all run in code, every value is still an enum or a validated field, and one tool answers dozens of question shapes. This is what I'd build at P1 instead of bolting `category?` onto `get_spending` and stopping there.
+
+### When even that isn't enough
+
+Production systems with truly open-ended questions use one of two escape hatches, and both have real costs:
+
+- **The model writes a query (text-to-SQL).** It can ask anything the schema can express. The risks are a wrong query that returns a plausible number, and access control: it must run read-only and be limited to that user's rows by the server, never by the prompt. It is also much harder to evaluate.
+- **The model writes code in a sandbox.** Most flexible of all, with the same risks plus the cost of running a sandbox.
+
+Neither fits this project yet. There is no database until the Postgres service after M8, and a parameterised tool covers the questions a spending app realistically gets.
+
+### What handles everything else
+
+Some questions will always fall outside the tools. Three things deal with that:
+
+- **A general refusal rule.** The prompt already has one: for anything no tool covers, say you do not have that information. It is why "What's my balance" was declined correctly. The one-category sentence I added was needed because that case is different: the model believed it could cover it by looping, so the general rule did not trigger.
+- **The step limit and the token cap.** These are the backstop when the model tries to loop anyway. With the batch 3 fallback, the user gets a sentence instead of an empty reply.
+- **The log of what was declined.** In production you look at which questions were refused most often, and that tells you which parameter or tool to add next. That is how the tool set grows: from observed demand, not by guessing every loop in advance.
+
+So the golden rule holds, with one refinement: put the loop in a tool, and make the tool general enough that one of them serves a whole family of loops.
+
+---
+
+## Q3. So the P1 fix is not just an optional category? Would the narrower fix have hit the same problem on some of those questions? And is text-to-SQL needed here?
+
+Yes to the first two.
+
+**The P1 fix is the parameterised tool from Q2**, not only an optional `category`. Here is what each version could answer, for the five questions above:
+
+| Question | Optional `category` only | Parameterised tool |
+|---|---|---|
+| Biggest category | Yes: one call returns every category's total | Yes: `groupBy: category`, sorted |
+| Month I spent the most | Partly: one call per month, then the model compares the totals itself | Yes: `groupBy: month`, sorted |
+| Top merchant | No: nothing groups or filters by merchant | Yes: `groupBy: merchant`, top 1 |
+| How many Bolt rides | No: no merchant filter and no count | Yes: merchant filter, `count` |
+| Largest single purchase | No: totals only, no `max` | Yes: `max` |
+
+So with the narrower fix, three of the five would have failed in the same two ways as before: the model declines, or it tries to work the answer out from the transaction lists inside a tool result, which is arithmetic by the model again.
+
+**Text-to-SQL is not needed for this app.** The parameterised tool covers what a spending assistant is realistically asked, and there is no database to query until the Postgres service after M8. It is noted as an optional extra for that stage in [`services/README.md`](../services/README.md). Model-written code in a sandbox is out of scope.
