@@ -1,6 +1,6 @@
 # Tool design: questions asked while building
 
-Questions that came up while building the tool loop (M3–M4), with the answers as they were given at the time, kept word for word. They explain the thinking behind [the design rule for tools](../README.md#the-design-rule-for-tools) in the README.
+Questions that came up while building the tool loop (M3–M4), with the answers as they were given at the time, kept word for word. They explain the thinking behind [the design rule for tools](../README.md#the-design-rule-for-tools) in the README. Q4 covers the limits around the loop and conversation history.
 
 The background: with one tool, `get_spending(category, from, to)`, the question "Most expensive spend cat?" made the model try one call per category until its reply was cut off, and "Month I spent the most?" was answered from two categories as if it were all spending. Both are in the [findings log](findings.md#the-tool-loop) as F5 and F7. A prompt rule now makes the model decline such questions; the tool change that lets it answer them comes with P1.
 
@@ -96,3 +96,57 @@ Yes to the first two.
 So with the narrower fix, three of the five would have failed in the same two ways as before: the model declines, or it tries to work the answer out from the transaction lists inside a tool result, which is arithmetic by the model again.
 
 **Text-to-SQL is not needed for this app.** The parameterised tool covers what a spending assistant is realistically asked, and there is no database to query until the Postgres service after M8. It is noted as an optional extra for that stage in [`services/README.md`](../services/README.md). Model-written code in a sandbox is out of scope.
+
+---
+
+## Q4. The step limit and the token cap make sense for security and cost. But in the real world, won't they be restrictive for honest users? How is that handled? And where is the conversation length capped: is that where a summariser comes in, so the history is kept without restricting it?
+
+Yes, limits this tight would be restrictive in a real product, and real systems handle it with bigger budgets, softer landings, and smarter history. First, though, two of our limits are narrower than they sound.
+
+### What our limits apply to
+
+| Limit | Value | Applies to | Where |
+|---|---|---|---|
+| Step limit | 3 model requests | one question, not the conversation | `MAX_STEPS` in `server/src/ai/chat.ts` |
+| Output cap | 400 tokens | one model reply (about 300 words) | `maxOutputTokens`, same file |
+| Question length | 500 characters | one message | `packages/shared/src/chat.ts` |
+| History window | last 20 messages | what the model sees of the conversation | `MAX_CHAT_HISTORY`, applied in `server/src/ai/history.ts` |
+
+So a user can ask as many questions as they like. Nothing caps the conversation's length; the app keeps and shows all of it. What is capped is how much of it the model is sent: after 20 messages, the oldest ones are silently dropped from the model's view.
+
+### How this is handled in real products
+
+**Step limits become budgets with a soft landing.**
+- The cap is higher (often 10 to 50 steps for agents) and usually expressed as a budget per request: tokens, time or cost, plus rate limits per user.
+- When the budget runs out, the system does not just stop. A common technique is to make the last step answer-only: tools are switched off for that step, so the model must write the best answer it can from what it has. The AI SDK supports this per step.
+- General tools reduce the need for steps in the first place. Our limit of 3 feels tight mainly because `get_spending` is narrow; the parameterised tool planned for P1 turns many multi-call questions into one call.
+
+**Output caps are sized to the expected answer**, with a "continue" affordance for long ones. Ours suits one-sentence answers.
+
+**Conversation length is managed, not capped.** The usual options, from simplest to most involved:
+
+| Approach | How it works | Trade-off |
+|---|---|---|
+| Sliding window (what we have) | Send only the last N messages | Cheap and predictable; older context vanishes without warning |
+| Token-based trimming | Same, but cut by token count, not message count | Fairer when messages vary in length |
+| Rolling summary | Summarise older turns into a short note, keep recent turns in full | Keeps the gist; costs an extra model call, and a summary can drop or distort details |
+| Retrieval over history | Store past turns, fetch only the relevant ones per question | Scales to very long histories; more machinery |
+| Prompt caching | Does not shorten anything; makes re-sending the same prefix cheaper | Reduces cost, not context size |
+
+### The LangChain course connection
+
+You're remembering the right idea, but it is in the Memory lesson, not Question and Answer (that one is about retrieval over documents). The Memory lesson walks through exactly this ladder:
+
+- `ConversationBufferMemory`: keep everything
+- `ConversationBufferWindowMemory`: keep the last k turns, which is what our 20-message window is
+- `ConversationTokenBufferMemory`: trim by tokens
+- `ConversationSummaryMemory` and the summary-buffer variant: summarise the old part, keep the recent part
+
+Those class names are from the older Python API the course uses; current LangChain does the same thing with different building blocks, but the concepts carry over unchanged.
+
+### What I'd do for this app
+
+- **Keep the window for M4.** Spending questions are mostly independent lookups, and the facts live in the tools, not the conversation. Losing message 3 rarely matters when the model can call the tool again.
+- **Never let a summary carry numbers.** If we add summarising, the summary is for context ("the user has been asking about transport") and amounts still come from a fresh tool call. That is the same reason we drop client-sent tool results today.
+- **Make the last step answer-only when steps go up.** This is the improvement worth making, and P1 is the natural place, since three tools will need a higher step limit.
+- **Treat a rolling summary as optional and late.** It is a good interview topic, but it adds a model call per long conversation and a new thing to evaluate. After M8, or as part of the eval work if long conversations show up as failures.
