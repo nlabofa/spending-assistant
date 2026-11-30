@@ -12,7 +12,9 @@
     "validate:fixtures": "tsx scripts/validate-fixtures.ts",
     "categorise:fixtures": "tsx scripts/categorise-fixtures.ts",
     "openai:categorise": "tsx scripts/raw-openai-categorise.ts",
-    "langchain:categorise": "tsx scripts/langchain-categorise.ts"
+    "openai:tool-call": "tsx scripts/raw-openai-tool-call.ts",
+    "langchain:categorise": "tsx scripts/langchain-categorise.ts",
+    "langchain:tool-call": "tsx scripts/langchain-tool-call.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",

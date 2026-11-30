@@ -117,13 +117,13 @@ export type AnswerQuestionOptions = {
 };
 
 /** Today's date in Lagos as YYYY-MM-DD, whatever time zone the server runs in. */
-function lagosDate(now: Date): string {
+export function lagosDate(now: Date): string {
   // en-CA formats dates as YYYY-MM-DD.
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(now);
 }
 
 /** The first and last local dates we have data for. ISO strings sort correctly as text. */
-function dataRange(transactions: readonly Transaction[]): { from: string; to: string } {
+export function dataRange(transactions: readonly Transaction[]): { from: string; to: string } {
   const dates = transactions.map((transaction) => transaction.date.slice(0, 10)).sort();
   return { from: dates[0] ?? 'unknown', to: dates[dates.length - 1] ?? 'unknown' };
 }

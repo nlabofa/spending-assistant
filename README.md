@@ -1,6 +1,6 @@
 # spending-assistant
 
-> **Work in progress: milestone M2 (first structured-output call).** The server can categorise a transaction; the app does not use it yet.
+> **Work in progress: milestone M3 (first tool call).** The server can answer a spending question over HTTP by having the model call a tool; the app does not use it yet (M4).
 > The name is a placeholder and will change.
 
 An AI spending assistant for Nigerian transactions. You ask a question in plain English ("How much did I spend on food in October?") in a React Native (Expo) app. A small TypeScript server uses an LLM to categorise transactions with structured output, calls tools that compute the real numbers in code, and streams the answer back to the phone. It runs on about 30 fake transactions in naira (₦).
@@ -12,12 +12,12 @@ This is a portfolio project, built one small milestone a week.
 - **The API key is never in the app.** Only `server/` reads `OPENAI_API_KEY`, from a gitignored `.env`. The phone only knows the server's URL. Every `EXPO_PUBLIC_*` value is bundled into the app and is public, so nothing secret goes there.
 - **Fake data only.** Every transaction, name, employer and masked account number in this repo is invented. There is no real bank or customer data here.
 
-## What exists today (M2)
+## What exists today (M3)
 
 | Part | What it does |
 |---|---|
 | `apps/mobile` | Expo SDK 58 app (TypeScript, Expo Router). Transactions list with ₦ amounts and category chips; Chat tab is a placeholder that shows whether the server is reachable. |
-| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. Without `OPENAI_API_KEY` it returns 503 and everything else still works. |
+| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call `get_spending`, which totals the fixtures in code (see [Ask a question](#ask-a-question-m3)). Without `OPENAI_API_KEY` both return 503 and everything else still works. |
 | `packages/shared` | Zod schemas, TypeScript types and the category list, imported by both the app and the server. |
 | `fixtures/transactions.json` | 32 fake NGN transactions, 1 Oct to 26 Nov 2026. |
 
@@ -33,8 +33,8 @@ flowchart LR
     H["GET /health (M1)"]
     T["GET /transactions (M1)"]
     C["POST /categorise (M2)<br/>not used by the app yet"]
-    CH["POST /chat (M3-M4)"]
-    TL["Tools in code (M3)"]
+    CH["POST /chat (M3)<br/>streaming in M4"]
+    TL["get_spending in code (M3)<br/>allowlist + 3-step limit"]
     IM["Import: categorise once (M5b)"]
     RV["Save reviewed category (M5b)"]
   end
@@ -48,11 +48,11 @@ flowchart LR
   A -- "EXPO_PUBLIC_API_BASE_URL" --> H
   A --> T
   A -.-> CH
-  CH -.-> TL
-  TL -. "hand labels (M3)" .-> F
+  CH --> TL
+  TL -- "hand labels (M3)" --> F
   T --> F
-  C -.-> O
-  CH -.-> O
+  C --> O
+  CH --> O
   E -.-> C
   E -.-> CH
   F -.-> IM
@@ -71,7 +71,7 @@ flowchart LR
 
 Solid lines exist now. Dotted lines arrive in later milestones.
 
-**The gap:** `POST /categorise` (dashed border) has no line from the app. Until M5b the app, and in M3 the chat tools, use the hand labels in the fixtures, and the endpoint only serves the evals. From M5b the server categorises on import and everything reads the stored categories. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b).
+**The gap:** `POST /categorise` (dashed border) has no line from the app. Until M5b the app and the chat tool use the hand labels in the fixtures, and the endpoint only serves the evals. From M5b the server categorises on import and everything reads the stored categories. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b).
 
 ## Prerequisites
 
@@ -135,6 +135,133 @@ pnpm --filter mobile android
 
 The Transactions tab shows the list. The Chat tab shows **Server: connected** when the phone can reach the server.
 
+## Ask a question (M3)
+
+With `OPENAI_API_KEY` in `.env` and the server running:
+
+```bash
+curl -s -X POST http://localhost:3000/chat -H 'content-type: application/json' -d '{"question":"How much did I spend on food in October?"}'
+```
+
+A real response (30 Nov 2026, `gpt-4o-mini`), pretty-printed:
+
+```json
+{
+  "answer": "In October 2026, you spent a total of ₦18,500.00 on food dining.",
+  "hitStepLimit": false,
+  "steps": [
+    {
+      "step": 1,
+      "finishReason": "tool-calls",
+      "text": "",
+      "toolCalls": [
+        {
+          "step": 1,
+          "toolName": "get_spending",
+          "input": {
+            "category": "food_dining",
+            "from": "2026-10-01",
+            "to": "2026-10-31"
+          },
+          "output": {
+            "category": "food_dining",
+            "from": "2026-10-01",
+            "to": "2026-10-31",
+            "totalKobo": 1850000,
+            "totalFormatted": "₦18,500.00",
+            "transactionCount": 3,
+            "transactions": [
+              {
+                "id": "txn_004",
+                "date": "2026-10-04T13:22:00+01:00",
+                "merchant": "Chicken Republic",
+                "amountKobo": 680000,
+                "amountFormatted": "₦6,800.00"
+              },
+              {
+                "id": "txn_009",
+                "date": "2026-10-11T14:05:00+01:00",
+                "merchant": "Mama Put Yaba",
+                "amountKobo": 450000,
+                "amountFormatted": "₦4,500.00"
+              },
+              {
+                "id": "txn_016",
+                "date": "2026-10-26T13:10:00+01:00",
+                "merchant": "Chicken Republic",
+                "amountKobo": 720000,
+                "amountFormatted": "₦7,200.00"
+              }
+            ]
+          },
+          "error": null
+        }
+      ],
+      "usage": {
+        "inputTokens": 966,
+        "outputTokens": 36
+      }
+    },
+    {
+      "step": 2,
+      "finishReason": "stop",
+      "text": "In October 2026, you spent a total of ₦18,500.00 on food dining.",
+      "toolCalls": [],
+      "usage": {
+        "inputTokens": 1210,
+        "outputTokens": 24
+      }
+    }
+  ],
+  "usage": {
+    "inputTokens": 2176,
+    "outputTokens": 60
+  }
+}
+```
+
+What the server logged for that request:
+
+```text
+[chat e3d46f64] question: "How much did I spend on food in October?"
+[chat e3d46f64] step 1 (tool-calls) 966 in / 36 out tokens
+[chat e3d46f64]   get_spending({"category":"food_dining","from":"2026-10-01","to":"2026-10-31"}) -> {"category":"food_dining","from":"2026-10-01","to":"2026-10-31","totalKobo":1850000,"totalFormatted":"₦18,500.00","transactionCount":3,"transactions":[{"id":"txn_004","date":"2026-10-04T13:22:00+01:00","merchant":"Chicken Republic","amountKobo":680000,"amountFormatted":"₦6,800.00"},{"id":"txn_009","… (545 chars)
+[chat e3d46f64] step 2 (stop) 1210 in / 24 out tokens
+[chat e3d46f64]   text: "In October 2026, you spent a total of ₦18,500.00 on food dining."
+[chat e3d46f64] done: 2 step(s), 1 tool call(s), 2176 in / 60 out tokens, 4294 ms
+```
+
+What happened, in order:
+
+1. **Step 1.** The server sent the question and a description of one tool. The model did not answer; it replied with a request: call `get_spending` with `food_dining`, `2026-10-01`, `2026-10-31`. It chose the category and turned "October" into dates.
+2. **The server ran the tool.** It checked the arguments against a Zod schema, then summed the three matching fixture rows in integer kobo. The model does no arithmetic.
+3. **Step 2.** The server sent the conversation again with the tool result added. The model wrote one sentence quoting `totalFormatted`.
+
+The controls around the model:
+
+| Control | What it does | Where |
+|---|---|---|
+| Maths in code | Totals come from `getSpending()`, which has unit tests. The prompt tells the model to quote the result, not calculate | [`server/src/tools/spending.ts`](server/src/tools/spending.ts) |
+| Argument validation | Arguments that fail the schema never reach the function; the model gets an error back | same file, `GetSpendingInputSchema` |
+| Allowlist | Only listed tool names are described to the model or can run. An invented name runs nothing | [`server/src/ai/tools.ts`](server/src/ai/tools.ts) |
+| Step limit | At most 3 model requests per question, then a fixed fallback answer | [`server/src/ai/chat.ts`](server/src/ai/chat.ts) |
+| Step log | Tool name, arguments, result and tokens for every step, in the log and in the response | [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
+
+Cost of this question: 2,176 input and 60 output tokens. Step 2's input (1,210) is step 1's (966) plus the tool call and its result, because the model keeps no memory and the whole conversation is sent again.
+
+Known limits in M3:
+
+- **One tool.** It totals one category over one date range. Questions it cannot cover ("what is my balance?") get "I do not have that information."
+- **Hand labels.** The tool sums the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).
+- **Not measured yet.** The tests cover the code around the model with a scripted mock. Whether the real model picks the right category and dates across many questions is what the evals in M5 measure.
+- **Wording varies.** The model sometimes adds markdown bold, and it says "food dining" for the `food_dining` category.
+
+To see the same exchange as raw JSON on the wire, without the AI SDK:
+
+```bash
+pnpm --filter server openai:tool-call
+```
+
 ## Scripts
 
 | Command | What it does |
@@ -143,10 +270,13 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 | `pnpm dev:mobile` | Start Expo |
 | `pnpm build:android` | Build and install a development build on a connected Android device or emulator |
 | `pnpm lint` | ESLint for server, shared and the app |
+| `pnpm test` | Unit tests for the spending tool, the tool loop and `POST /chat` (scripted mock model, no API key needed) |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm validate:fixtures` | Check the fixture against the shared Zod schema |
 | `pnpm categorise:fixtures` | Categorise every fixture with the model and print predicted vs labelled category and the agreement % (needs `OPENAI_API_KEY`; one model call per fixture) |
 | `pnpm --filter server openai:categorise [txn_id]` | Learning script: the same categorise call made with the raw `openai` package, with comments mapping each part to the AI SDK |
+| `pnpm --filter server openai:tool-call ["question"]` | Learning script: the M3 tool loop written by hand with the raw `openai` package, printing the JSON sent and received at each step (needs `OPENAI_API_KEY`) |
+| `pnpm --filter server langchain:tool-call ["question"]` | Learning script: the same tool loop made with LangChain (`tool()`, `bindTools`, `ToolMessage`), with the same numbered comments as the raw `openai` one (needs `OPENAI_API_KEY`) |
 | `pnpm --filter server langchain:categorise [txn_id]` | Learning script: the same call made with LangChain (`@langchain/openai`), with the same numbered comments as the raw `openai` one |
 
 ## Roadmap
@@ -154,8 +284,8 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 | Milestone | What |
 |---|---|
 | M1 | Repo, Expo app, server with a health endpoint, fixtures |
-| **M2** | First structured-output call: `POST /categorise`, validated with Zod (this) |
-| M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit |
+| M2 | First structured-output call: `POST /categorise`, validated with Zod |
+| **M3** | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` (this) |
 | *Optional, after M3* | Tracing with Langfuse (AI SDK telemetry): see every step of a multi-step call. Why, and how it compares with other tools: [`evals/README.md`](evals/README.md#tools-why-promptfoo-and-where-langfuse-fits) |
 | M4 | Streaming chat UI on the phone, with tool status |
 | M5 | Eval suite v1: 10 promptfoo cases |
