@@ -10,6 +10,7 @@ export {
   MAX_CHAT_HISTORY,
   MAX_CHAT_MESSAGES_IN_REQUEST,
   MAX_QUESTION_LENGTH,
+  STREAM_ERROR_MESSAGE,
   type ChatRequest,
   type ChatResponse,
   type ChatStep,

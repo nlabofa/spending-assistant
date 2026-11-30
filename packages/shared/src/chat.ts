@@ -74,6 +74,12 @@ export type ChatResponse = z.infer<typeof ChatResponseSchema>;
  * reads only the text parts (see server/src/ai/history.ts).
  */
 
+/**
+ * The only text the app is given when a stream fails part-way. Shared so the
+ * app can recognise it and so the server never sends a provider's raw error.
+ */
+export const STREAM_ERROR_MESSAGE = 'The assistant could not answer right now. Please try again.';
+
 /** How many recent messages the server passes to the model. Older ones are dropped. */
 export const MAX_CHAT_HISTORY = 20;
 

@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import type { ChatStep } from '@spending-assistant/shared';
 
 import { loadTransactions } from '../data/transactions';
-import { answerQuestion, formatChatStep, MAX_STEPS } from './chat';
+import { answerQuestion, formatChatStep, MAX_STEPS, NO_ANSWER_FALLBACK } from './chat';
 import { scriptedModel, textReply, toolCallReply } from './mock-model';
 
 const transactions = loadTransactions();
@@ -91,7 +91,7 @@ test('a model that never stops calling tools is cut off at MAX_STEPS', async () 
   assert.equal(requests.length, MAX_STEPS); // no fourth request was made
   assert.equal(outcome.stepCount, MAX_STEPS);
   assert.equal(outcome.hitStepLimit, true);
-  assert.match(outcome.answer, /step limit/);
+  assert.equal(outcome.answer, NO_ANSWER_FALLBACK);
 });
 
 test('every step is reported as it finishes, with tool, arguments, result and tokens', async () => {

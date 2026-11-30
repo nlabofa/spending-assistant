@@ -1,56 +1,159 @@
-import type { UIMessage } from 'ai';
+import { CATEGORY_LABELS, type Category } from '@spending-assistant/shared';
+import { getToolName, isToolUIPart, type UIMessage } from 'ai';
 import { StyleSheet, View } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { formatDateRange } from '@/lib/date';
 
 import { ThemedText } from './themed-text';
 
+type MessagePart = UIMessage['parts'][number];
+
 /**
- * One chat bubble.
+ * One line describing a tool call, e.g. "Checked Food & dining, 1–31 Oct 2026 · 3 transactions".
+ *
+ * This is the M3 tool call made visible. The server streams a tool part
+ * through several states, and useChat updates the same part in place:
+ *
+ *   input-streaming    the model is still writing the arguments
+ *   input-available    the arguments are complete; our server is running the tool
+ *   output-available   the tool returned; `output` is what getSpending() produced
+ *   output-error       the tool did not run (bad arguments, unknown tool)
+ *
+ * Everything shown here comes from the tool's arguments and result, which our
+ * code produced or validated. None of it is the model's wording, so the user
+ * can check the model's sentence against it.
+ *
+ * `input` and `output` are typed `unknown`: they arrive over the network, so we
+ * check each field before using it instead of trusting the shape.
+ */
+function toolStatusText(part: MessagePart, isStreaming: boolean): string | null {
+  if (!isToolUIPart(part)) return null;
+
+  // The request ended (Stop, or a broken connection) while this call was still
+  // in progress. Its state will never change again, so "Checking…" would be a lie.
+  const unfinished = part.state === 'input-streaming' || part.state === 'input-available';
+  if (unfinished && !isStreaming) return 'Stopped before the check finished';
+
+  if (getToolName(part) !== 'get_spending') return 'Checking…';
+
+  const input: unknown = part.input;
+  const subject =
+    typeof input === 'object' &&
+    input !== null &&
+    'category' in input &&
+    'from' in input &&
+    'to' in input &&
+    typeof input.category === 'string' &&
+    typeof input.from === 'string' &&
+    typeof input.to === 'string' &&
+    input.category in CATEGORY_LABELS
+      ? `${CATEGORY_LABELS[input.category as Category]}, ${formatDateRange(input.from, input.to)}`
+      : null;
+
+  switch (part.state) {
+    case 'input-streaming':
+      return 'Working out what to check…';
+    case 'input-available':
+      return subject === null ? 'Checking your transactions…' : `Checking ${subject}…`;
+    case 'output-available': {
+      const output: unknown = part.output;
+      const count =
+        typeof output === 'object' &&
+        output !== null &&
+        'transactionCount' in output &&
+        typeof output.transactionCount === 'number'
+          ? output.transactionCount
+          : null;
+      const counted = count === null ? '' : ` · ${count} transaction${count === 1 ? '' : 's'}`;
+      return subject === null ? `Checked your transactions${counted}` : `Checked ${subject}${counted}`;
+    }
+    case 'output-error':
+      return 'Could not check that: the request was not valid';
+    default:
+      return null;
+  }
+}
+
+/**
+ * One message in the conversation.
  *
  * A UIMessage is not a string. It has a `role` and a list of `parts`, in the
  * order the server streamed them: for an answer that used a tool, that is a
  * step marker, a tool part, another step marker, then a text part. While the
  * answer streams, useChat keeps replacing this message with a longer version of
- * itself, so this component simply re-renders with more text each time.
+ * itself, so this component simply re-renders with more in it each time.
  *
- * For now only text parts are drawn. The tool part (what get_spending was asked
- * and what it returned) is already in `message.parts`; showing it as "Checking
- * your transactions…" is M4 step 5.
+ * `isStreaming` is true only for the newest message while its request is still
+ * in flight. It decides what an empty message means: "still working" or
+ * "finished with nothing to show".
  */
-export function ChatMessage({ message }: { message: UIMessage }) {
+export function ChatMessage({ message, isStreaming }: { message: UIMessage; isStreaming: boolean }) {
   const theme = useTheme();
   const isUser = message.role === 'user';
 
   const text = message.parts
     .flatMap((part) => (part.type === 'text' ? [part.text] : []))
     .join('');
+  const toolLines = message.parts.flatMap((part) => toolStatusText(part, isStreaming) ?? []);
+
+  if (isUser) {
+    return (
+      <View style={[styles.row, styles.rowUser]}>
+        <View style={[styles.bubble, { backgroundColor: theme.tint }]}>
+          <ThemedText style={{ color: theme.background }} selectable>
+            {text}
+          </ThemedText>
+        </View>
+      </View>
+    );
+  }
 
   return (
-    <View style={[styles.row, isUser ? styles.rowUser : styles.rowAssistant]}>
-      <View
-        style={[
-          styles.bubble,
-          { backgroundColor: isUser ? theme.tint : theme.backgroundElement },
-        ]}>
-        {text === '' ? (
-          // The assistant message exists as soon as the stream starts, before
-          // any text has arrived (the model is still choosing or running a tool).
+    <View style={styles.assistant}>
+      {toolLines.map((line, index) => (
+        // Parts are only ever appended, so the index is a stable key here.
+        <ThemedText key={index} type="caption" themeColor="textSecondary" style={styles.toolLine}>
+          {line}
+        </ThemedText>
+      ))}
+
+      {text !== '' ? (
+        <View style={[styles.row, styles.rowAssistant]}>
+          <View style={[styles.bubble, { backgroundColor: theme.backgroundElement }]}>
+            <ThemedText selectable>{text}</ThemedText>
+          </View>
+        </View>
+      ) : isStreaming ? (
+        // No text yet. If a tool line is showing, that already says what is
+        // happening; otherwise the model is still deciding what to do.
+        toolLines.length === 0 && (
           <ThemedText type="small" themeColor="textSecondary">
             Thinking…
           </ThemedText>
-        ) : (
-          <ThemedText style={isUser ? { color: theme.background } : undefined} selectable>
-            {text}
+        )
+      ) : (
+        // The request is over and there is no text. The server adds a fallback
+        // sentence in that case, so this is only reached if the user pressed
+        // Stop early or the stream broke off.
+        toolLines.length === 0 && (
+          <ThemedText type="small" themeColor="textSecondary">
+            No answer came back.
           </ThemedText>
-        )}
-      </View>
+        )
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  assistant: {
+    gap: Spacing.one,
+  },
+  toolLine: {
+    paddingHorizontal: Spacing.one,
+  },
   row: {
     flexDirection: 'row',
   },

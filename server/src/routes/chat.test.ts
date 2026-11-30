@@ -13,7 +13,8 @@ import { ChatResponseSchema } from '@spending-assistant/shared';
 import type { LanguageModel } from 'ai';
 import express from 'express';
 
-import { scriptedModel, textReply, toolCallReply } from '../ai/mock-model';
+import { NO_ANSWER_FALLBACK } from '../ai/chat';
+import { cutOffReply, scriptedModel, textReply, toolCallReply } from '../ai/mock-model';
 import { loadTransactions } from '../data/transactions';
 import { createChatRouter } from './chat';
 
@@ -181,4 +182,42 @@ test('stream 400: bad bodies are rejected as JSON before anything is streamed', 
 test('stream 503: no model configured', async () => {
   const { status } = await post('/chat/stream', null, { messages: [userMessage('food in Oct?')] });
   assert.equal(status, 503);
+});
+
+const joinedText = (body: string) =>
+  parseSse(body)
+    .filter((chunk) => chunk.type === 'text-delta')
+    .map((chunk) => chunk.delta)
+    .join('');
+
+test('stream: a reply cut off at the output cap still ends with a sentence for the user', async () => {
+  // Found by hand on the phone: the stream finished with no text and the app
+  // showed "Thinking…" forever.
+  const { model } = scriptedModel([cutOffReply()]);
+
+  const { status, text } = await post('/chat/stream', model, {
+    messages: [userMessage('Most expensive spend cat?')],
+  });
+
+  assert.equal(status, 200);
+  assert.equal(joinedText(text), NO_ANSWER_FALLBACK);
+  // The fallback arrives before the finish chunk, as ordinary text.
+  const types = parseSse(text).map((chunk) => chunk.type);
+  assert.ok(types.indexOf('text-delta') < types.indexOf('finish'));
+});
+
+test('stream: hitting the step limit also ends with the fallback sentence', async () => {
+  const { model } = scriptedModel([
+    toolCallReply('get_spending', { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' }),
+  ]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  assert.equal(joinedText(text), NO_ANSWER_FALLBACK);
+});
+
+test('stream: a normal answer is passed through without the fallback', async () => {
+  const { model } = scriptedModel([textReply('You spent ₦18,500.00.')]);
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+  assert.equal(joinedText(text), 'You spent ₦18,500.00.');
 });

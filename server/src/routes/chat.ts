@@ -3,14 +3,62 @@ import { randomUUID } from 'node:crypto';
 import {
   ChatRequestSchema,
   ChatStreamRequestSchema,
+  STREAM_ERROR_MESSAGE,
   type ChatResponse,
   type Transaction,
 } from '@spending-assistant/shared';
-import { type LanguageModel, pipeUIMessageStreamToResponse, toUIMessageStream } from 'ai';
+import {
+  type LanguageModel,
+  pipeUIMessageStreamToResponse,
+  toUIMessageStream,
+  type UIMessageChunk,
+} from 'ai';
 import { Router } from 'express';
 
-import { answerQuestion, ChatError, formatChatStep, streamAnswer } from '../ai/chat';
+import {
+  answerQuestion,
+  ChatError,
+  formatChatStep,
+  NO_ANSWER_FALLBACK,
+  streamAnswer,
+} from '../ai/chat';
 import { toModelHistory } from '../ai/history';
+
+/**
+ * Guarantees a streamed reply contains some text.
+ *
+ * A run can end with nothing written: the step limit was reached, or a reply
+ * was cut off at the output cap. POST /chat handles that by swapping in a
+ * fallback answer before it responds. A stream cannot swap anything, because
+ * earlier chunks are already on the phone, so this sits in the pipe instead: it
+ * passes every chunk through untouched, remembers whether any text went by,
+ * and, if none did, adds the fallback sentence just before the final "finish"
+ * chunk. The app needs no special case: it receives ordinary text chunks.
+ *
+ * A TransformStream is the web-standard way to do this: `transform` runs once
+ * per chunk and decides what to pass on.
+ */
+function withFallbackText(stream: ReadableStream<UIMessageChunk>): ReadableStream<UIMessageChunk> {
+  let sawText = false;
+  let sawError = false;
+
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        if (chunk.type === 'text-delta' && chunk.delta.trim() !== '') sawText = true;
+        // A failed run already tells the app what happened through its error chunk.
+        if (chunk.type === 'error') sawError = true;
+
+        if (chunk.type === 'finish' && !sawText && !sawError) {
+          controller.enqueue({ type: 'text-start', id: 'fallback' });
+          controller.enqueue({ type: 'text-delta', id: 'fallback', delta: NO_ANSWER_FALLBACK });
+          controller.enqueue({ type: 'text-end', id: 'fallback' });
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
 
 /**
  * POST /chat
@@ -170,7 +218,8 @@ export function createChatRouter(
         log(
           `done: ${summary.stepCount} step(s), ${summary.toolCallCount} tool call(s), ` +
             `${summary.usage.inputTokens ?? '?'} in / ${summary.usage.outputTokens ?? '?'} out tokens, ` +
-            `${Date.now() - startedAt} ms${summary.hitStepLimit ? ', HIT STEP LIMIT' : ''}`,
+            `${Date.now() - startedAt} ms${summary.hitStepLimit ? ', HIT STEP LIMIT' : ''}` +
+            `${summary.cutOff ? ', CUT OFF AT OUTPUT CAP' : ''}`,
         );
       },
       onError: (error) => log(`failed: ${error.code} after ${Date.now() - startedAt} ms`),
@@ -181,12 +230,14 @@ export function createChatRouter(
     //    pipeUIMessageStreamToResponse  chunks → `data: ...` lines on an Express response
     void pipeUIMessageStreamToResponse({
       response: res,
-      stream: toUIMessageStream({
-        stream: result.stream,
-        // What the phone is told when the stream fails. Never the raw error:
-        // provider errors can echo the request, including the system prompt.
-        onError: () => 'The assistant could not answer right now. Please try again.',
-      }),
+      stream: withFallbackText(
+        toUIMessageStream({
+          stream: result.stream,
+          // What the phone is told when the stream fails. Never the raw error:
+          // provider errors can echo the request, including the system prompt.
+          onError: () => STREAM_ERROR_MESSAGE,
+        }),
+      ),
     });
   });
 

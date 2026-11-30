@@ -26,6 +26,20 @@ export const toolCallReply = (toolName: string, input: unknown) => ({
   warnings: [],
 });
 
+/**
+ * A reply cut off at the output cap, part-way through a tool call's arguments.
+ * This is what a real model produced for "Most expensive spend cat?": it tried
+ * one call per category and ran out of tokens.
+ */
+export const cutOffReply = () => ({
+  content: [
+    { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'get_spending', input: '{"category":' },
+  ],
+  finishReason: { unified: 'length' as const, raw: undefined },
+  usage,
+  warnings: [],
+});
+
 /** A model reply that is a plain text answer. */
 export const textReply = (text: string) => ({
   content: [{ type: 'text' as const, text }],
@@ -34,7 +48,10 @@ export const textReply = (text: string) => ({
   warnings: [],
 });
 
-type Reply = ReturnType<typeof toolCallReply> | ReturnType<typeof textReply>;
+type Reply =
+  | ReturnType<typeof toolCallReply>
+  | ReturnType<typeof textReply>
+  | ReturnType<typeof cutOffReply>;
 
 // The chunk type a provider streams, read off the mock's own doStream so we do
 // not need a direct dependency on the provider-types package.

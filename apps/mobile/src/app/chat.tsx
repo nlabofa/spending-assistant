@@ -19,6 +19,7 @@ import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useServerHealth } from '@/hooks/use-server-health';
 import { useTheme } from '@/hooks/use-theme';
+import { describeChatError } from '@/lib/chat-error';
 import { chatTransport } from '@/lib/chat-transport';
 
 // Questions the one tool we have (get_spending) can answer.
@@ -42,6 +43,9 @@ const SUGGESTED_PROMPTS = [
  *                    streaming  chunks are arriving
  *                    error      the request failed
  *   - error        what went wrong, when status is "error"
+ *   - stop         cancels the request in flight and keeps what has arrived
+ *   - regenerate   sends the conversation again to get a new reply to the last
+ *                  question (used for Retry)
  *
  * The conversation lives only in this component's memory: the server stores
  * nothing, and it is gone when the app restarts.
@@ -52,7 +56,9 @@ export default function ChatScreen() {
   const [input, setInput] = useState('');
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const { messages, sendMessage, status, error } = useChat({ transport: chatTransport });
+  const { messages, sendMessage, status, error, stop, regenerate, clearError } = useChat({
+    transport: chatTransport,
+  });
 
   // One question at a time: a second request would race the first one's stream.
   const busy = status === 'submitted' || status === 'streaming';
@@ -65,6 +71,12 @@ export default function ChatScreen() {
     // Not awaited: sendMessage resolves when the whole answer has streamed, and
     // the UI updates through `messages` and `status` in the meantime.
     void sendMessage({ text: question });
+  };
+
+  const retry = () => {
+    // Leave the "error" state first, then ask again for the last question.
+    clearError();
+    void regenerate();
   };
 
   return (
@@ -102,8 +114,13 @@ export default function ChatScreen() {
               </>
             )}
 
-            {messages.map((message) => (
-              <ChatMessage key={message.id} message={message} />
+            {messages.map((message, index) => (
+              <ChatMessage
+                key={message.id}
+                message={message}
+                // Only the newest message can still be growing.
+                isStreaming={busy && index === messages.length - 1}
+              />
             ))}
 
             {/* Between sending and the first chunk there is no assistant message yet. */}
@@ -113,11 +130,18 @@ export default function ChatScreen() {
               </ThemedText>
             )}
 
-            {/* Minimal for now. Retry, stop and friendlier messages are M4 step 6. */}
+            {/* The three ways a request fails are told apart in lib/chat-error.ts. */}
             {error !== undefined && (
-              <ThemedText type="small" themeColor="danger">
-                Could not get an answer. Check the server status above and try again.
-              </ThemedText>
+              <ThemedView type="backgroundElement" style={styles.errorCard}>
+                <ThemedText type="small" themeColor="danger" style={styles.flex}>
+                  {describeChatError(error)}
+                </ThemedText>
+                <Pressable onPress={retry} hitSlop={12} accessibilityRole="button">
+                  <ThemedText type="smallBold" themeColor="tint">
+                    Retry
+                  </ThemedText>
+                </Pressable>
+              </ThemedView>
             )}
           </ScrollView>
 
@@ -135,19 +159,31 @@ export default function ChatScreen() {
               submitBehavior="submit"
               style={[styles.input, { backgroundColor: theme.backgroundElement, color: theme.text }]}
             />
-            <Pressable
-              onPress={() => send(input)}
-              disabled={!canSend}
-              accessibilityRole="button"
-              accessibilityLabel="Send"
-              style={[
-                styles.sendButton,
-                { backgroundColor: theme.tint, opacity: canSend ? 1 : 0.4 },
-              ]}>
-              <ThemedText type="smallBold" style={{ color: theme.background }}>
-                Send
-              </ThemedText>
-            </Pressable>
+            {busy ? (
+              // While an answer is on its way, the button cancels it. The
+              // server sees the connection close; what already arrived stays.
+              <Pressable
+                onPress={() => void stop()}
+                accessibilityRole="button"
+                accessibilityLabel="Stop"
+                style={[styles.sendButton, { backgroundColor: theme.backgroundSelected }]}>
+                <ThemedText type="smallBold">Stop</ThemedText>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => send(input)}
+                disabled={!canSend}
+                accessibilityRole="button"
+                accessibilityLabel="Send"
+                style={[
+                  styles.sendButton,
+                  { backgroundColor: theme.tint, opacity: canSend ? 1 : 0.4 },
+                ]}>
+                <ThemedText type="smallBold" style={{ color: theme.background }}>
+                  Send
+                </ThemedText>
+              </Pressable>
+            )}
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -181,6 +217,13 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
     paddingHorizontal: Spacing.three,
     borderRadius: Spacing.four,
+  },
+  errorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    padding: Spacing.three,
+    borderRadius: Spacing.three,
   },
   inputRow: {
     flexDirection: 'row',

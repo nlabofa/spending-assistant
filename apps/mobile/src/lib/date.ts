@@ -37,3 +37,17 @@ export function formatMonthHeading(iso: string): string {
   const { month, year } = parts(iso);
   return `${month} ${year}`;
 }
+
+/**
+ * A date range from the chat tool, for a status line.
+ * ("2026-10-01", "2026-10-31") -> "1–31 Oct 2026"
+ * ("2026-10-01", "2026-11-26") -> "1 Oct – 26 Nov 2026"
+ */
+export function formatDateRange(from: string, to: string): string {
+  const start = parts(from);
+  const end = parts(to);
+  const endText = `${end.day} ${end.month.slice(0, 3)} ${end.year}`;
+  if (start.year === end.year && start.month === end.month) return `${start.day}–${endText}`;
+  const startYear = start.year === end.year ? '' : ` ${start.year}`;
+  return `${start.day} ${start.month.slice(0, 3)}${startYear} – ${endText}`;
+}
