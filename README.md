@@ -1,6 +1,6 @@
 # spending-assistant
 
-> **Work in progress: milestone M3 (first tool call).** The server can answer a spending question over HTTP by having the model call a tool; the app does not use it yet (M4).
+> **Work in progress: milestone M4 (streaming chat on the phone).** You can ask a spending question in the app; the answer streams in, and you can see which lookup it came from. Evals arrive in M5.
 > The name is a placeholder and will change.
 
 An AI spending assistant for Nigerian transactions. You ask a question in plain English ("How much did I spend on food in October?") in a React Native (Expo) app. A small TypeScript server uses an LLM to categorise transactions with structured output, calls tools that compute the real numbers in code, and streams the answer back to the phone. It runs on about 30 fake transactions in naira (₦).
@@ -33,12 +33,12 @@ The model picks the settings; the loop, the sort and the comparison run in code.
 
 The full reasoning, as questions and answers from the build (who should run the loop, why not a tool per loop, when text-to-SQL would come in, and what handles everything else): [`docs/tool-design.md`](docs/tool-design.md).
 
-## What exists today (M3)
+## What exists today (M4)
 
 | Part | What it does |
 |---|---|
-| `apps/mobile` | Expo SDK 58 app (TypeScript, Expo Router). Transactions list with ₦ amounts and category chips; Chat tab is a placeholder that shows whether the server is reachable. |
-| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call `get_spending`, which totals the fixtures in code (see [Ask a question](#ask-a-question-m3)). Without `OPENAI_API_KEY` both return 503 and everything else still works. |
+| `apps/mobile` | Expo SDK 58 app (TypeScript, Expo Router). Transactions list with ₦ amounts and category chips; Chat tab where you ask about your spending: the answer streams in, a collapsible row shows what was looked up, and failures have a message with Retry and Stop (see [Chat on the phone](#chat-on-the-phone-m4)). |
+| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call `get_spending`, which totals the fixtures in code (see [Ask a question](#ask-a-question-m3)). `POST /chat/stream` is the same loop streamed to the app as Server-Sent Events. Without `OPENAI_API_KEY` these return 503 and everything else still works. |
 | `packages/shared` | Zod schemas, TypeScript types and the category list, imported by both the app and the server. |
 | `fixtures/transactions.json` | 32 fake NGN transactions, 1 Oct to 26 Nov 2026. |
 
@@ -47,14 +47,14 @@ The full reasoning, as questions and answers from the build (who should run the 
 ```mermaid
 flowchart LR
   subgraph Phone["Android phone / emulator"]
-    A["Expo app (TS)<br/>Transactions screen<br/>Chat screen (useChat, M4)"]
+    A["Expo app (TS)<br/>Transactions screen<br/>Chat screen (useChat)"]
   end
 
   subgraph Server["server/ (Node + TS + Express 5, holds the API key)"]
     H["GET /health (M1)"]
     T["GET /transactions (M1)"]
     C["POST /categorise (M2)<br/>not used by the app yet"]
-    CH["POST /chat (M3)<br/>streaming in M4"]
+    CH["POST /chat (M3, JSON)<br/>POST /chat/stream (M4, SSE)"]
     TL["get_spending in code (M3)<br/>allowlist + 3-step limit"]
     IM["Import: categorise once (M5b)"]
     RV["Save reviewed category (M5b)"]
@@ -68,7 +68,7 @@ flowchart LR
 
   A -- "EXPO_PUBLIC_API_BASE_URL" --> H
   A --> T
-  A -.-> CH
+  A -- "expo/fetch, streamed" --> CH
   CH --> TL
   TL -- "hand labels (M3)" --> F
   T --> F
@@ -154,7 +154,7 @@ Tested so far: Expo Go 58.0.6 on an arm64 Android 15 emulator. Not yet tested on
 pnpm --filter mobile android
 ```
 
-The Transactions tab shows the list. The Chat tab shows **Server: connected** when the phone can reach the server.
+The Transactions tab shows the list. The Chat tab shows **Server: connected** when the phone can reach the server, and with `OPENAI_API_KEY` set on the server you can ask it questions.
 
 ## Ask a question (M3)
 
@@ -283,6 +283,57 @@ To see the same exchange as raw JSON on the wire, without the AI SDK:
 pnpm --filter server openai:tool-call
 ```
 
+## Chat on the phone (M4)
+
+![The chat screen answering "How much did I spend on food in October?" and a follow-up, with the answer streaming in](docs/media/chat-streaming.gif)
+
+Recorded on the Android emulator (Expo Go) against the real model. Two questions; the second is a follow-up that relies on the first.
+
+### What streaming changes
+
+`POST /chat` waits for the whole answer and returns one JSON body. `POST /chat/stream` keeps one HTTP response open and sends small typed chunks as things happen. On the wire it is Server-Sent Events, one `data: {json}` line per chunk:
+
+```text
+data: {"type":"start"}
+data: {"type":"tool-input-available","toolName":"get_spending","input":{"category":"food_dining","from":"2026-10-01","to":"2026-10-31"}}
+data: {"type":"tool-output-available","output":{"totalFormatted":"₦18,500.00","transactionCount":3, ...}}
+data: {"type":"text-delta","delta":"In"}
+data: {"type":"text-delta","delta":" October"}
+...
+data: {"type":"finish","finishReason":"stop"}
+data: [DONE]
+```
+
+Watch it yourself with the server running:
+
+```bash
+curl -N -X POST http://localhost:3000/chat/stream -H 'content-type: application/json' -d '{"messages":[{"role":"user","parts":[{"type":"text","text":"How much did I spend on food in October?"}]}]}'
+```
+
+In the app, the AI SDK's `useChat` hook reads those chunks and keeps a list of messages. Each message is a list of parts: tool parts and text parts. The screen draws the tool parts as the "Checked your transactions" row and the text parts as the bubble.
+
+### How the pieces fit
+
+| Piece | What it does | Where |
+|---|---|---|
+| One loop, two deliveries | `generateText` (JSON) and `streamText` (stream) share the same prompt, allowlist, step limit and step log, so the controls cannot differ between the routes | `buildLoopSettings` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts) |
+| Streaming on a phone | React Native's built-in `fetch` delivers the body in one piece; `expo/fetch` exposes it as a stream | [`apps/mobile/src/lib/chat-transport.ts`](apps/mobile/src/lib/chat-transport.ts) |
+| Tool status | Built from the tool's arguments and result, which our code validated or produced, not from the model's wording. Collapsed by default, one tap to open | [`apps/mobile/src/components/chat-message.tsx`](apps/mobile/src/components/chat-message.tsx) |
+| History is untrusted | The phone holds the conversation and sends all of it each time. The server keeps only user and assistant text from it: no client-supplied system messages or tool results, last 20 messages | [`server/src/ai/history.ts`](server/src/ai/history.ts) |
+| Never an empty reply | If a run ends with no text (step limit, or a reply cut off at the output cap), the server adds a fallback sentence to the stream | `withFallbackText` in [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
+| Errors have two shapes | Before the first chunk: ordinary 400 or 503 JSON. After it: an `error` chunk with one fixed sentence, never the provider's raw error | same file, and [`apps/mobile/src/lib/chat-error.ts`](apps/mobile/src/lib/chat-error.ts) |
+
+### Known limits in M4
+
+- **One narrow tool.** Questions that need totals across categories ("which category did I spend most on?") are declined with "I can only total one category at a time". The tool that answers them is planned with P1 ([why](docs/tool-design.md)).
+- **The conversation is not saved.** It lives in the screen's memory and is gone when the app restarts. The server stores nothing.
+- **The model sees the last 20 messages.** Older ones are dropped from what it is sent, though they stay on screen.
+- **Answers are short on purpose.** The prompt asks for one or two plain-text sentences.
+- **Tested by hand on one device.** The server side has unit tests (30, with a scripted mock model). The app has no automated tests; it was checked on an arm64 Android 15 emulator in Expo Go. iOS, web and a 32-bit Android phone are untested.
+- **Prompt rules are not measured yet.** Plain text, display names and the one-category rule held on the runs so far; M5's evals measure them across many questions.
+
+What went wrong while building this, and what changed: [`docs/findings.md`](docs/findings.md).
+
 ## Scripts
 
 | Command | What it does |
@@ -291,7 +342,7 @@ pnpm --filter server openai:tool-call
 | `pnpm dev:mobile` | Start Expo |
 | `pnpm build:android` | Build and install a development build on a connected Android device or emulator |
 | `pnpm lint` | ESLint for server, shared and the app |
-| `pnpm test` | Unit tests for the spending tool, the tool loop and `POST /chat` (scripted mock model, no API key needed) |
+| `pnpm test` | Unit tests for the spending tool, the tool loop, the history rules, `POST /chat` and `POST /chat/stream` (scripted mock model, no API key needed) |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm validate:fixtures` | Check the fixture against the shared Zod schema |
 | `pnpm categorise:fixtures` | Categorise every fixture with the model and print predicted vs labelled category and the agreement % (needs `OPENAI_API_KEY`; one model call per fixture) |
@@ -306,8 +357,8 @@ pnpm --filter server openai:tool-call
 |---|---|
 | M1 | Repo, Expo app, server with a health endpoint, fixtures |
 | M2 | First structured-output call: `POST /categorise`, validated with Zod |
-| **M3** | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` (this) |
-| M4 | Streaming chat UI on the phone, with tool status |
+| M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` |
+| **M4** | Streaming chat UI on the phone, with tool status (this) |
 | P1 | "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". Adds `get_balance` and `get_upcoming_bills` next to `get_spending` on the same allowlist, with the afford calculation in code. Also replaces the one-category limit with a parameterised spending query (filters, `groupBy`, measure, top N), so questions such as "biggest category" or "top merchant" are answered in code ([why](docs/tool-design.md)). With more tools the step limit goes up, so the last step becomes answer-only: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). In the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |

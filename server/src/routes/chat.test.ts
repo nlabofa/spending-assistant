@@ -9,8 +9,9 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 
-import { ChatResponseSchema } from '@spending-assistant/shared';
+import { ChatResponseSchema, STREAM_ERROR_MESSAGE } from '@spending-assistant/shared';
 import type { LanguageModel } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
 import express from 'express';
 
 import { NO_ANSWER_FALLBACK } from '../ai/chat';
@@ -220,4 +221,25 @@ test('stream: a normal answer is passed through without the fallback', async () 
   const { model } = scriptedModel([textReply('You spent ₦18,500.00.')]);
   const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
   assert.equal(joinedText(text), 'You spent ₦18,500.00.');
+});
+
+test('stream: a provider failure mid-request reaches the app as one fixed sentence', async () => {
+  // The status is already 200 by the time the model call fails, so the failure
+  // has to travel inside the stream. What must NOT travel is the provider's
+  // own error text, which can echo the request (including the system prompt).
+  const failing = new MockLanguageModelV4({
+    doStream: async () => {
+      throw new Error('upstream exploded: instructions were "You answer questions about..."');
+    },
+  }) as LanguageModel;
+
+  const { status, text } = await post('/chat/stream', failing, { messages: [userMessage('q')] });
+
+  assert.equal(status, 200);
+  const errors = parseSse(text).filter((chunk) => chunk.type === 'error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]?.errorText, STREAM_ERROR_MESSAGE);
+  assert.ok(!text.includes('upstream exploded'));
+  // The fallback sentence is for runs that end quietly, not for failures.
+  assert.equal(joinedText(text), '');
 });
