@@ -1,4 +1,17 @@
 export { CATEGORIES, CATEGORY_LABELS, CategorySchema, type Category } from './categories';
+export {
+  ChatRequestSchema,
+  ChatResponseSchema,
+  ChatStepSchema,
+  ChatToolCallSchema,
+  ChatUsageSchema,
+  MAX_QUESTION_LENGTH,
+  type ChatRequest,
+  type ChatResponse,
+  type ChatStep,
+  type ChatToolCall,
+  type ChatUsage,
+} from './chat';
 export { formatNaira } from './money';
 export {
   CategorisationSchema,

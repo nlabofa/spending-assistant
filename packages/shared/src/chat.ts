@@ -1,0 +1,63 @@
+import { z } from 'zod';
+
+/**
+ * The contract for POST /chat, shared by the server (which validates and
+ * produces it) and the app (which will consume it in M4).
+ *
+ * The response carries the model's `steps` as well as the answer. That is the
+ * "show your working" part: for any answer you can see which tool was called,
+ * with which arguments, and what our code returned. It is what makes a wrong
+ * answer debuggable, and it is the raw material for evals in M5.
+ */
+
+/** Long enough for a real question, short enough to cap what one request can cost. */
+export const MAX_QUESTION_LENGTH = 500;
+
+export const ChatRequestSchema = z.strictObject({
+  question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH),
+});
+export type ChatRequest = z.infer<typeof ChatRequestSchema>;
+
+/** Token counts. null when the provider did not report them. */
+export const ChatUsageSchema = z.object({
+  inputTokens: z.number().int().nullable(),
+  outputTokens: z.number().int().nullable(),
+});
+export type ChatUsage = z.infer<typeof ChatUsageSchema>;
+
+/** One tool call the model asked for, and what our code did with it. */
+export const ChatToolCallSchema = z.object({
+  /** Which step (model request) the call belongs to, starting at 1. */
+  step: z.number().int().positive(),
+  toolName: z.string(),
+  /** The arguments the model chose. `unknown` because each tool has its own shape. */
+  input: z.unknown(),
+  /** What our function returned. null when the call failed (see `error`). */
+  output: z.unknown(),
+  /** Why the call did not run: bad arguments, unknown tool, or a thrown error. */
+  error: z.string().nullable(),
+});
+export type ChatToolCall = z.infer<typeof ChatToolCallSchema>;
+
+/** One request to the model and what came back. */
+export const ChatStepSchema = z.object({
+  step: z.number().int().positive(),
+  /** "tool-calls" = the model wants a tool run; "stop" = it wrote its answer. */
+  finishReason: z.string(),
+  /** Text the model wrote in this step. Usually empty on a tool-call step. */
+  text: z.string(),
+  toolCalls: z.array(ChatToolCallSchema),
+  /** Tokens for this step only. Input grows each step: the conversation is re-sent. */
+  usage: ChatUsageSchema,
+});
+export type ChatStep = z.infer<typeof ChatStepSchema>;
+
+export const ChatResponseSchema = z.object({
+  answer: z.string(),
+  /** True when the loop was cut off at the step limit before the model answered. */
+  hitStepLimit: z.boolean(),
+  steps: z.array(ChatStepSchema),
+  /** Summed over all steps. */
+  usage: ChatUsageSchema,
+});
+export type ChatResponse = z.infer<typeof ChatResponseSchema>;

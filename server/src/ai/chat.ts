@@ -14,9 +14,16 @@
  * re-sending for us when `stopWhen` allows more than one step;
  * scripts/raw-openai-tool-call.ts (step 8) does it by hand.
  */
-import type { Transaction } from '@spending-assistant/shared';
+import type { ChatStep, ChatToolCall, ChatUsage, Transaction } from '@spending-assistant/shared';
 import { CATEGORIES } from '@spending-assistant/shared';
-import { APICallError, generateText, isStepCount, type LanguageModel, type ToolSet } from 'ai';
+import {
+  APICallError,
+  generateText,
+  isStepCount,
+  type LanguageModel,
+  type StepResult,
+  type ToolSet,
+} from 'ai';
 
 import { CATEGORY_GUIDE } from './categorise';
 import { createSpendingTools, isAllowedToolName } from './tools';
@@ -78,15 +85,8 @@ export class ChatError extends Error {
   }
 }
 
-/** One tool call the model made, with what our code returned for it. */
-export type ChatToolCall = {
-  step: number;
-  toolName: string;
-  input: unknown;
-  /** undefined when the call failed (see `error`). */
-  output: unknown;
-  error: string | null;
-};
+// ChatStep and ChatToolCall live in packages/shared (chat.ts) because they are
+// part of the POST /chat response, which the app will read in M4.
 
 export type ChatOutcome = {
   answer: string;
@@ -94,8 +94,12 @@ export type ChatOutcome = {
   stepCount: number;
   /** True when the loop was cut off while the model still wanted to call tools. */
   hitStepLimit: boolean;
+  /** Every model request in order, each with its tool calls and token counts. */
+  steps: ChatStep[];
+  /** The same tool calls as in `steps`, flattened into one list. */
   toolCalls: ChatToolCall[];
-  usage: { inputTokens: number | undefined; outputTokens: number | undefined };
+  /** Summed over all steps. */
+  usage: ChatUsage;
 };
 
 export type AnswerQuestionOptions = {
@@ -104,6 +108,12 @@ export type AnswerQuestionOptions = {
   question: string;
   /** Injectable so tests get a fixed date. Defaults to the real clock. */
   now?: Date;
+  /**
+   * Called as each step finishes, while the loop is still running. The route
+   * uses it to log. Being live matters: if step 2 fails, step 1 has already
+   * been logged, so you can see how far the run got.
+   */
+  onStep?: (step: ChatStep) => void;
 };
 
 /** Today's date in Lagos as YYYY-MM-DD, whatever time zone the server runs in. */
@@ -131,14 +141,92 @@ function onlyAllowedTools(tools: ToolSet): ToolSet {
   return Object.fromEntries(Object.entries(tools).filter(([name]) => isAllowedToolName(name)));
 }
 
+/**
+ * Reduces one SDK step to the four things worth keeping: which tools were
+ * called, with what arguments, what came back, and what it cost.
+ *
+ * The SDK's own step object also holds the full request and response, headers
+ * and provider metadata. We do not log or return those: they are large, and the
+ * request includes the whole system prompt on every step.
+ */
+function toChatStep(step: StepResult<ToolSet>, stepNumber: number): ChatStep {
+  // A step's content is a list of parts: text, tool calls, tool results, tool
+  // errors. Results and errors both carry the call's arguments (`input`).
+  const toolCalls = step.content.flatMap((part): ChatToolCall[] => {
+    if (part.type === 'tool-result') {
+      return [
+        { step: stepNumber, toolName: part.toolName, input: part.input, output: part.output, error: null },
+      ];
+    }
+    if (part.type === 'tool-error') {
+      // Covers a thrown execute(), arguments that failed the Zod schema, and a
+      // tool name that does not exist. The SDK already sent this error back to
+      // the model so it could correct itself on the next step.
+      return [
+        {
+          step: stepNumber,
+          toolName: part.toolName,
+          input: part.input,
+          output: null,
+          error: part.error instanceof Error ? part.error.message : String(part.error),
+        },
+      ];
+    }
+    return [];
+  });
+
+  return {
+    step: stepNumber,
+    finishReason: step.finishReason,
+    text: step.text,
+    toolCalls,
+    // null, not undefined, so the field survives JSON.stringify in the response.
+    usage: {
+      inputTokens: step.usage.inputTokens ?? null,
+      outputTokens: step.usage.outputTokens ?? null,
+    },
+  };
+}
+
+/** Shortens long values so one tool result cannot flood the log. */
+function clip(value: unknown, max = 300): string {
+  const text = JSON.stringify(value) ?? 'undefined';
+  return text.length <= max ? text : `${text.slice(0, max)}… (${text.length} chars)`;
+}
+
+/**
+ * Turns one step into log lines, e.g.
+ *
+ *   step 1 (tool-calls) 961 in / 28 out tokens
+ *     get_spending({"category":"food_dining",...}) -> {"totalFormatted":"₦18,500.00",...}
+ *   step 2 (stop) 1215 in / 34 out tokens
+ *     text: "You spent ₦18,500.00 on food and dining in October 2026."
+ *
+ * Kept separate from console.log so it can be tested and reused by scripts.
+ */
+export function formatChatStep(step: ChatStep): string[] {
+  const tokens = `${step.usage.inputTokens ?? '?'} in / ${step.usage.outputTokens ?? '?'} out tokens`;
+  const lines = [`step ${step.step} (${step.finishReason}) ${tokens}`];
+
+  for (const call of step.toolCalls) {
+    const outcome = call.error === null ? clip(call.output) : `ERROR ${call.error}`;
+    lines.push(`  ${call.toolName}(${clip(call.input)}) -> ${outcome}`);
+  }
+  if (step.text.trim() !== '') lines.push(`  text: ${clip(step.text)}`);
+
+  return lines;
+}
+
 /** Answers one question, calling tools as needed, within MAX_STEPS model requests. */
 export async function answerQuestion({
   model,
   transactions,
   question,
   now = new Date(),
+  onStep,
 }: AnswerQuestionOptions): Promise<ChatOutcome> {
   const range = dataRange(transactions);
+  const steps: ChatStep[] = [];
 
   try {
     const result = await generateText({
@@ -157,34 +245,17 @@ export async function answerQuestion({
       temperature: 0,
       // Per step. An answer is a sentence or two; a tool call is a few dozen tokens.
       maxOutputTokens: 400,
+
+      // Step logging. The SDK calls this after every model request (and after
+      // any tools that step asked for have run), before it starts the next one.
+      onStepEnd: (step) => {
+        const chatStep = toChatStep(step, steps.length + 1);
+        steps.push(chatStep);
+        onStep?.(chatStep);
+      },
     });
 
-    const toolCalls: ChatToolCall[] = result.steps.flatMap((step, index) =>
-      step.content.flatMap((part): ChatToolCall[] => {
-        // A step's content is a list of parts: text, tool calls, tool results,
-        // tool errors. We pair each result or error with its call's arguments.
-        if (part.type === 'tool-result') {
-          return [
-            { step: index + 1, toolName: part.toolName, input: part.input, output: part.output, error: null },
-          ];
-        }
-        if (part.type === 'tool-error') {
-          // Covers a thrown execute(), arguments that failed the Zod schema, and
-          // a tool name that does not exist. The SDK already sent this error back
-          // to the model so it could correct itself on the next step.
-          return [
-            {
-              step: index + 1,
-              toolName: part.toolName,
-              input: part.input,
-              output: undefined,
-              error: part.error instanceof Error ? part.error.message : String(part.error),
-            },
-          ];
-        }
-        return [];
-      }),
-    );
+    const toolCalls = steps.flatMap((step) => step.toolCalls);
 
     // Second check, after the fact. onlyAllowedTools() should make this
     // impossible, so if it ever fires, something in our setup is wrong and we
@@ -206,14 +277,15 @@ export async function answerQuestion({
 
     return {
       answer: hitStepLimit || result.text.trim() === '' ? STEP_LIMIT_ANSWER : result.text,
-      stepCount: result.steps.length,
+      stepCount: steps.length,
       hitStepLimit,
+      steps,
       toolCalls,
       // Summed over all steps. Step 2 re-sends step 1's whole conversation, so
       // input tokens grow with every step: another reason for the cap.
       usage: {
-        inputTokens: result.totalUsage.inputTokens,
-        outputTokens: result.totalUsage.outputTokens,
+        inputTokens: result.totalUsage.inputTokens ?? null,
+        outputTokens: result.totalUsage.outputTokens ?? null,
       },
     };
   } catch (error) {

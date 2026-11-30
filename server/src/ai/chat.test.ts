@@ -9,56 +9,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { LanguageModel } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
+import type { ChatStep } from '@spending-assistant/shared';
 
 import { loadTransactions } from '../data/transactions';
-import { answerQuestion, MAX_STEPS } from './chat';
+import { answerQuestion, formatChatStep, MAX_STEPS } from './chat';
+import { scriptedModel, textReply, toolCallReply } from './mock-model';
 
 const transactions = loadTransactions();
 const now = new Date('2026-11-29T10:00:00Z');
-
-const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
-  outputTokens: { total: 5, text: 5, reasoning: undefined },
-};
-
-/** A model reply that asks for a tool call. `input` is JSON text, as on the wire. */
-const toolCallReply = (toolName: string, input: unknown) => ({
-  content: [
-    { type: 'tool-call' as const, toolCallId: 'call_1', toolName, input: JSON.stringify(input) },
-  ],
-  finishReason: { unified: 'tool-calls' as const, raw: undefined },
-  usage,
-  warnings: [],
-});
-
-/** A model reply that is a plain text answer. */
-const textReply = (text: string) => ({
-  content: [{ type: 'text' as const, text }],
-  finishReason: { unified: 'stop' as const, raw: undefined },
-  usage,
-  warnings: [],
-});
-
-/**
- * A mock model that returns `replies` in order (repeating the last one), and
- * records every request so tests can inspect what was sent.
- */
-function scriptedModel(replies: (ReturnType<typeof toolCallReply> | ReturnType<typeof textReply>)[]) {
-  const requests: { tools?: { name: string }[]; prompt: { role: string }[] }[] = [];
-  let index = 0;
-  const model = new MockLanguageModelV4({
-    doGenerate: async (options) => {
-      requests.push(options as (typeof requests)[number]);
-      const reply = replies[Math.min(index, replies.length - 1)];
-      index += 1;
-      assert.ok(reply);
-      return reply;
-    },
-  });
-  return { model: model as LanguageModel, requests };
-}
 
 const foodInOctober = { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' };
 
@@ -108,7 +66,7 @@ test('a tool name that is not on the allowlist is refused, not run', async () =>
 
   const call = outcome.toolCalls[0];
   assert.equal(call?.toolName, 'delete_account');
-  assert.equal(call?.output, undefined); // nothing ran
+  assert.equal(call?.output, null); // nothing ran
   assert.match(call?.error ?? '', /unavailable tool/);
 });
 
@@ -120,7 +78,7 @@ test('arguments that fail the schema never reach our function', async () => {
 
   const outcome = await answerQuestion({ model, transactions, question: 'q', now });
 
-  assert.equal(outcome.toolCalls[0]?.output, undefined);
+  assert.equal(outcome.toolCalls[0]?.output, null);
   assert.match(outcome.toolCalls[0]?.error ?? '', /Invalid input/);
 });
 
@@ -134,4 +92,47 @@ test('a model that never stops calling tools is cut off at MAX_STEPS', async () 
   assert.equal(outcome.stepCount, MAX_STEPS);
   assert.equal(outcome.hitStepLimit, true);
   assert.match(outcome.answer, /step limit/);
+});
+
+test('every step is reported as it finishes, with tool, arguments, result and tokens', async () => {
+  const { model } = scriptedModel([
+    toolCallReply('get_spending', foodInOctober),
+    textReply('You spent ₦18,500.00 on food in October.'),
+  ]);
+
+  const seen: ChatStep[] = [];
+  const outcome = await answerQuestion({
+    model,
+    transactions,
+    question: 'food in Oct?',
+    now,
+    onStep: (step) => seen.push(step),
+  });
+
+  // The callback saw the same steps the outcome returns.
+  assert.deepEqual(seen, outcome.steps);
+  assert.deepEqual(
+    seen.map((step) => [step.step, step.finishReason, step.toolCalls.length]),
+    [
+      [1, 'tool-calls', 1],
+      [2, 'stop', 0],
+    ],
+  );
+  // Per-step tokens come from the mock (10 in / 5 out each); the total is their sum.
+  assert.deepEqual(seen[0]?.usage, { inputTokens: 10, outputTokens: 5 });
+  assert.deepEqual(outcome.usage, { inputTokens: 20, outputTokens: 10 });
+
+  const lines = seen.flatMap(formatChatStep);
+  assert.equal(lines[0], 'step 1 (tool-calls) 10 in / 5 out tokens');
+  assert.match(lines[1] ?? '', /^ {2}get_spending\(\{"category":"food_dining".*\) -> \{.*"totalFormatted":"₦18,500.00"/);
+  assert.equal(lines[2], 'step 2 (stop) 10 in / 5 out tokens');
+  assert.match(lines[3] ?? '', /^ {2}text: "You spent/);
+});
+
+test('a failed tool call is logged with its error, not a result', async () => {
+  const { model } = scriptedModel([toolCallReply('delete_account', {}), textReply('No.')]);
+  const outcome = await answerQuestion({ model, transactions, question: 'q', now });
+
+  const lines = outcome.steps.flatMap(formatChatStep);
+  assert.match(lines[1] ?? '', /delete_account\(\{\}\) -> ERROR .*unavailable tool/);
 });
