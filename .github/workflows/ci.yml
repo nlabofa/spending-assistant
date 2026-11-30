@@ -18,4 +18,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      # Unit tests for the deterministic code (tool maths). No API key needed.
+      - run: pnpm test
       - run: pnpm validate:fixtures

@@ -21,7 +21,7 @@ import {
  * Typed as Record<Category, string> so adding a category in packages/shared
  * fails the typecheck here until it gets a description.
  */
-const CATEGORY_GUIDE: Record<Category, string> = {
+export const CATEGORY_GUIDE: Record<Category, string> = {
   food_dining: 'restaurants, fast food, bukas, cafes, food delivery',
   groceries: 'supermarkets and markets (Shoprite, Spar), household food shopping',
   transport: 'ride-hailing (Bolt, Uber), fuel stations, bus and flight tickets',

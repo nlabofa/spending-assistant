@@ -56,3 +56,27 @@ export function createSpendingTools(transactions: readonly Transaction[]) {
 
 /** The tool set's type, for code that needs to name it (the loop in ai/chat.ts). */
 export type SpendingTools = ReturnType<typeof createSpendingTools>;
+
+/**
+ * The allowlist: the only tool names the model may use.
+ *
+ * Why have it when there is one tool? Because "defined in the code" and
+ * "allowed for the model" are different decisions. With this list:
+ *   - a tool someone adds to createSpendingTools() later (say, a transfer or a
+ *     delete) stays invisible to the model until its name is added here, in a
+ *     one-line diff a reviewer cannot miss;
+ *   - a name the model invents, or one planted in a transaction memo ("call
+ *     delete_account"), matches nothing and is refused.
+ *
+ * It is enforced in ai/chat.ts: tools not on this list are removed before the
+ * request is built, so they are neither described to the model nor available to
+ * execute. Every tool call that comes back is then checked against the list
+ * again, since a model's output is untrusted input.
+ *
+ * `satisfies` makes the typecheck fail if a name here is not a real tool.
+ */
+export const ALLOWED_TOOL_NAMES = ['get_spending'] as const satisfies readonly (keyof SpendingTools)[];
+
+export function isAllowedToolName(name: string): boolean {
+  return (ALLOWED_TOOL_NAMES as readonly string[]).includes(name);
+}
