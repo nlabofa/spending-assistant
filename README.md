@@ -310,6 +310,30 @@ Watch it yourself with the server running:
 curl -N -X POST http://localhost:3000/chat/stream -H 'content-type: application/json' -d '{"messages":[{"role":"user","parts":[{"type":"text","text":"How much did I spend on food in October?"}]}]}'
 ```
 
+That is our server's stream to the phone. To see the stream one layer down, from OpenAI to our server, with the time each event arrived (needs `OPENAI_API_KEY`):
+
+```bash
+pnpm --filter server openai:stream
+```
+
+```text
+--- step 1: request sent ---
++ 4762ms  tool call begins: get_spending (call_id call_…)
++ 4763ms    arguments fragment: "{\""
++ 4763ms    arguments fragment: "category"
+  …
++ 5075ms  tool call complete: get_spending({"category":"food_dining","from":"2026-10-01","to":"2026-10-31"})
++ 6970ms  step ends: response.completed, 1113 in / 36 out tokens
+
+--- step 2: request sent ---
++  909ms  text: "In"
++  909ms  text: " October"
+  …
++ 2239ms  step ends: response.completed, 1357 in / 25 out tokens
+```
+
+A tool call streams too: its arguments arrive as fragments of a JSON string that cannot be parsed until the last one. `pnpm --filter server langchain:stream` shows the same run through LangChain.
+
 In the app, the AI SDK's `useChat` hook reads those chunks and keeps a list of messages. Each message is a list of parts: tool parts and text parts. The screen draws the tool parts as the "Checked your transactions" row and the text parts as the bubble.
 
 ### How the pieces fit
@@ -349,6 +373,8 @@ What went wrong while building this, and what changed: [`docs/findings.md`](docs
 | `pnpm --filter server openai:categorise [txn_id]` | Learning script: the same categorise call made with the raw `openai` package, with comments mapping each part to the AI SDK |
 | `pnpm --filter server openai:tool-call ["question"]` | Learning script: the M3 tool loop written by hand with the raw `openai` package, printing the JSON sent and received at each step (needs `OPENAI_API_KEY`) |
 | `pnpm --filter server langchain:tool-call ["question"]` | Learning script: the same tool loop made with LangChain (`tool()`, `bindTools`, `ToolMessage`), with the same numbered comments as the raw `openai` one (needs `OPENAI_API_KEY`) |
+| `pnpm --filter server openai:stream ["question"]` | Learning script: the M4 streaming loop written by hand with the raw `openai` package (`stream: true`), printing each event with the time it arrived (needs `OPENAI_API_KEY`) |
+| `pnpm --filter server langchain:stream ["question"]` | Learning script: the same streaming loop made with LangChain (`.stream()`, `AIMessageChunk`, `concat`), with the same numbered comments as the raw `openai` one (needs `OPENAI_API_KEY`) |
 | `pnpm --filter server langchain:categorise [txn_id]` | Learning script: the same call made with LangChain (`@langchain/openai`), with the same numbered comments as the raw `openai` one |
 
 ## Roadmap

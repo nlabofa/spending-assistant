@@ -14,7 +14,9 @@
     "openai:categorise": "tsx scripts/raw-openai-categorise.ts",
     "openai:tool-call": "tsx scripts/raw-openai-tool-call.ts",
     "langchain:categorise": "tsx scripts/langchain-categorise.ts",
-    "langchain:tool-call": "tsx scripts/langchain-tool-call.ts"
+    "langchain:tool-call": "tsx scripts/langchain-tool-call.ts",
+    "openai:stream": "tsx scripts/raw-openai-stream.ts",
+    "langchain:stream": "tsx scripts/langchain-stream.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",
