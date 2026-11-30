@@ -17,6 +17,7 @@ import { ServerStatus } from '@/components/server-status';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { useKeyboardVisible } from '@/hooks/use-keyboard-visible';
 import { useServerHealth } from '@/hooks/use-server-health';
 import { useTheme } from '@/hooks/use-theme';
 import { describeChatError } from '@/lib/chat-error';
@@ -54,6 +55,16 @@ export default function ChatScreen() {
   const theme = useTheme();
   const { health, recheck } = useServerHealth();
   const [input, setInput] = useState('');
+  const keyboardVisible = useKeyboardVisible();
+
+  // How far to lift the input row off the bottom of the screen.
+  //   iOS: the screen's content runs underneath the tab bar, so always clear it.
+  //   Android, keyboard closed: the native tab bar takes its own space below
+  //     the screen, so no extra room is needed (adding it left an empty band).
+  //   Android, keyboard open: the tab bar rides up on top of the keyboard and
+  //     covers the bottom of the screen, so the input must clear it again.
+  const inputBottomInset =
+    Platform.OS === 'ios' || keyboardVisible ? BottomTabInset + Spacing.two : Spacing.two;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const { messages, sendMessage, status, error, stop, regenerate, clearError } = useChat({
@@ -145,7 +156,7 @@ export default function ChatScreen() {
             )}
           </ScrollView>
 
-          <View style={styles.inputRow}>
+          <View style={[styles.inputRow, { paddingBottom: inputBottomInset }]}>
             <TextInput
               value={input}
               onChangeText={setInput}
@@ -231,7 +242,6 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
-    paddingBottom: BottomTabInset + Spacing.two,
   },
   input: {
     flex: 1,

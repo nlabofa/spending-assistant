@@ -1,6 +1,7 @@
 import { CATEGORY_LABELS, type Category } from '@spending-assistant/shared';
 import { getToolName, isToolUIPart, type UIMessage } from 'ai';
-import { StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -77,6 +78,61 @@ function toolStatusText(part: MessagePart, isStreaming: boolean): string | null 
 }
 
 /**
+ * The tool activity for one answer, as a row the user can open and close.
+ *
+ * Closed (the default) it is one line: the live status while the request runs
+ * ("Checking Transport, 1–31 Oct 2026…"), then a count once it is done
+ * ("Checked your transactions · 2 lookups"). Open, it lists every call.
+ *
+ * Why collapsed by default: most people want the answer, not the working. But
+ * the working has to be one tap away, because it is the evidence for the
+ * answer: which category and dates were actually looked up, and how many
+ * transactions were behind the total.
+ *
+ * The open/closed state is ordinary component state, kept per message. It is
+ * not part of the conversation and is never sent to the server.
+ */
+function ToolActivity({ lines, isStreaming }: { lines: string[]; isStreaming: boolean }) {
+  const [open, setOpen] = useState(false);
+
+  const summary = isStreaming
+    ? // While running, the newest line is the most useful thing to show.
+      (lines[lines.length - 1] ?? '')
+    : `Checked your transactions · ${lines.length} lookup${lines.length === 1 ? '' : 's'}`;
+
+  return (
+    <View style={styles.toolActivity}>
+      <Pressable
+        onPress={() => setOpen((current) => !current)}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${summary}. ${open ? 'Hide' : 'Show'} details`}
+        style={styles.toolSummary}>
+        {/* One "›" character, turned a quarter turn when open. The triangle
+            glyphs (▸ ▾) come out tiny in the system font; this one scales. */}
+        <ThemedText
+          themeColor="textSecondary"
+          style={[styles.chevron, open && styles.chevronOpen]}>
+          ›
+        </ThemedText>
+        <ThemedText type="caption" themeColor="textSecondary" style={styles.toolSummaryText}>
+          {summary}
+        </ThemedText>
+      </Pressable>
+
+      {open &&
+        lines.map((line, index) => (
+          // Parts are only ever appended, so the index is a stable key here.
+          <ThemedText key={index} type="caption" themeColor="textSecondary" style={styles.toolLine}>
+            {line}
+          </ThemedText>
+        ))}
+    </View>
+  );
+}
+
+/**
  * One message in the conversation.
  *
  * A UIMessage is not a string. It has a `role` and a list of `parts`, in the
@@ -112,12 +168,7 @@ export function ChatMessage({ message, isStreaming }: { message: UIMessage; isSt
 
   return (
     <View style={styles.assistant}>
-      {toolLines.map((line, index) => (
-        // Parts are only ever appended, so the index is a stable key here.
-        <ThemedText key={index} type="caption" themeColor="textSecondary" style={styles.toolLine}>
-          {line}
-        </ThemedText>
-      ))}
+      {toolLines.length > 0 && <ToolActivity lines={toolLines} isStreaming={isStreaming} />}
 
       {text !== '' ? (
         <View style={[styles.row, styles.rowAssistant]}>
@@ -151,8 +202,31 @@ const styles = StyleSheet.create({
   assistant: {
     gap: Spacing.one,
   },
-  toolLine: {
+  toolActivity: {
+    gap: Spacing.half,
     paddingHorizontal: Spacing.one,
+  },
+  toolSummary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  chevron: {
+    width: 16,
+    fontSize: 22,
+    lineHeight: 22,
+    fontWeight: 700,
+    textAlign: 'center',
+  },
+  chevronOpen: {
+    transform: [{ rotate: '90deg' }],
+  },
+  toolSummaryText: {
+    flexShrink: 1,
+  },
+  toolLine: {
+    // Lined up with the summary text, past the chevron (16 wide + 4 gap).
+    paddingLeft: 16 + Spacing.one,
   },
   row: {
     flexDirection: 'row',
