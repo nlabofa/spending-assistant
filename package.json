@@ -15,6 +15,7 @@
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm --filter server test",
     "validate:fixtures": "pnpm --filter server validate:fixtures",
+    "validate:questions": "pnpm --filter server validate:questions",
     "categorise:fixtures": "pnpm --filter server categorise:fixtures"
   },
   "devDependencies": {

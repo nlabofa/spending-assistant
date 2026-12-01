@@ -1,6 +1,6 @@
 # evals
 
-Empty in M1. This folder will hold the checks that answer "how do you know it works?".
+This folder holds the checks that answer "how do you know it works?". So far it has the [question bank](#the-question-bank); the eval suite itself arrives in M5.
 
 | Milestone | What arrives here |
 |---|---|
@@ -9,6 +9,43 @@ Empty in M1. This folder will hold the checks that answer "how do you know it wo
 | M7 | The suite runs in GitHub Actions and fails the build below a pass-rate threshold |
 
 Cases come from `fixtures/transactions.json` (which carries hand-assigned category labels) plus hand-written questions whose expected answers are computed in code.
+
+## The question bank
+
+[`questions.json`](questions.json) is a living list of questions for the chat assistant: every one that was run against the real model or typed into the app while building, plus proposed ones written for coverage. It exists so a question that once went wrong is never lost, and so M5's eval cases can be picked from a list instead of invented on the day.
+
+Check the file and print a summary by category:
+
+```bash
+pnpm validate:questions
+```
+
+That command only checks the file's shape. It does not call the model.
+
+Each entry has:
+
+| Field | Meaning |
+|---|---|
+| `category` | One of the 14 groups listed at the top of the file (spending totals, rankings, follow-ups, affordability, safety and so on) |
+| `question`, `after` | The message, and for a follow-up the earlier user messages in the same conversation |
+| `expect.behaviour` | `answer`, `decline`, `ask_for_detail` or `no_data` |
+| `expect.tools`, `expect.args` | Which tool should be called, and the arguments that matter |
+| `expect.answerIncludes`, `expect.answerExcludes` | Text the answer must and must not contain. Amounts are worked out from the fixtures in code, not copied from a model answer |
+| `status` | `pass`, `flagged` (the last run had a defect; the note says what) or `not_run` |
+| `origin` | `phone` (typed in the app), `run` (a scripted run during a build batch) or `proposed` (never run) |
+| `dateSensitive` | The expected answer depends on the server's date; see `today` at the top of the file |
+| `finding` | The entry in [`docs/findings.md`](../docs/findings.md) the question led to, if any |
+
+How to keep it current:
+
+- **A question went wrong on the phone or in a run:** add it with `status: "flagged"` and a note saying what was wrong, before fixing anything. Once a fix is confirmed on a real run, change it to `pass` and keep the note as history.
+- **A new tool or parameter:** add a few questions for it as `proposed`.
+- **A tool gap** (a question the tools cannot answer yet): add it anyway, with the gap in the note. The list of these is what decides which parameter to add next.
+
+Two things M5 has to deal with before these can run unattended:
+
+- **The date.** About a quarter of the entries depend on "today" (payday, "last month"). The server needs a way to pin its clock for an eval run.
+- **Wording.** `answerIncludes` is a plain text match. It can check an amount, but not whether an answer gave advice or sounded sure about something it should not; those need a graded rubric (M6).
 
 > Every problem found while building, with its cause, fix and the eval case it should become, is in [`docs/findings.md`](../docs/findings.md). The case below is [F1](../docs/findings.md#f1-the-same-transaction-gets-different-categories-on-different-runs) there, and the self-reported confidence problem is [F2](../docs/findings.md#f2-the-models-own-confidence-score-says-nothing).
 
