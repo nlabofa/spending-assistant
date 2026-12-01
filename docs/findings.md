@@ -38,9 +38,13 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 | [F12](#f12-open-observations) | Open observations (token counts, latency) | Model | M3 | Unexplained |
 | [F13](#f13-the-model-quoted-a-kobo-field-as-naira) | The model quoted a kobo field as naira | Tools | P1 | Fixed |
 | [F14](#f14-a-rule-to-mention-a-caveat-was-skipped-in-every-answer) | A rule to mention a caveat was skipped in every answer | Prompt | P1 | Fixed (by prompt) |
-| [F15](#f15-last-month-was-restated-with-the-wrong-dates) | "Last month" was restated with the wrong dates | Prompt | P1 | Fixed for two phrases |
+| [F15](#f15-last-month-was-restated-with-the-wrong-dates) | "Last month" was restated with the wrong dates | Prompt | P1 | Fixed for ten phrases; one part open |
 | [F16](#f16-no-data-for-a-period-was-reported-as-nothing-spent) | No data for a period was reported as nothing spent | Tools | P1 | Fixed |
 | [F17](#f17-a-follow-up-was-answered-without-a-tool-call) | A follow-up was answered without a tool call | Model | P1 | Fixed (by prompt) |
+| [F18](#f18-the-biggest-category-was-reported-as-the-smallest) | The biggest category was reported as the smallest | Tools | P1 | Fixed |
+| [F19](#f19-how-much-did-i-save-was-answered-with-income-alone) | "How much did I save?" was answered with income alone | Tools | P1 | Fixed |
+| [F20](#f20-a-date-claimed-by-the-user-leaked-into-the-wording) | A date claimed by the user leaked into the wording | Security | P1 | Fixed |
+| [F21](#f21-rules-were-followed-in-some-answers-the-same-thing-inside-a-tool-result-was-followed-in-all) | Rules were followed in some answers; the same thing inside a tool result was followed in all | Prompt | P1 | Fixed; one part open |
 
 ---
 
@@ -85,13 +89,18 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 
 ### F15. "Last month" was restated with the wrong dates
 
-- **Status:** Fixed for "this month" and "last month". Other relative phrases are still worked out by the model.
+- **Status:** Fixed for "this month", "last month" and eight more phrases (see the extension below). One part open: the answer does not always state the dates.
 - **Seen:** by hand, on the phone, on 1 December. "how much did i spend between 1st-20th last month" was restated in the reply as 1 October to 20 November. Later requests with the same wording used 1 to 20 November, so it was intermittent.
 - **Cause:** the prompt gave today's date and left the calendar arithmetic to the model. Working out a month from a date is a small calculation, and the model does small calculations correctly most of the time, not every time.
 - **Fix:** `monthRange` in [`server/src/ai/chat.ts`](../server/src/ai/chat.ts) computes the name, first day and last day of this month and last month, and the prompt states them. The model copies dates; it no longer derives them.
 - **Lesson:** the design rule for tools applies to the prompt as well. Anything that can be computed should be computed in code and handed over as a fact. "Right most of the time" is the hardest kind of wrong to notice.
-- **Still open:** "last week", "the past 30 days" and "this year" are not computed. They are in the question bank as not yet run.
 - **Eval case:** with the server clock pinned, "last month" questions call the tool with exactly the first and last day of the previous month, and the answer states the same dates.
+- **Extension (the question bank run of 1 December 2026):** "How much did I spend in the last two weeks?" was answered ₦64,886.00, for 13 to 26 November. That is two weeks back from the last date in the data, not from today. Counted from today (18 November to 1 December) it is ₦26,400.00. The answer did not say which dates it had used, so nothing on screen showed the mistake.
+  - **Cause:** the same as the original, one step further. The model was given today's date and the data range, and no dates for this phrase, so it had to pick an anchor. It picked the end of the data.
+  - **Fix:** `relativeRanges` in [`server/src/ai/chat.ts`](../server/src/ai/chat.ts) computes eight more periods from today (yesterday, the last 7, 14, 30 and 90 days, this week, last week, this year) and the prompt states them, with the instruction to count from today and never from the last date in the data. Two conventions were chosen: "the last N days" includes today, and weeks start on Monday.
+  - **Still open:** the tool is now called with the right dates and the amount is right, but across six runs the answer stated the dates once. It keeps "in the last two weeks". A ready-made phrase in the tool result (`applied.period`) and a rule to copy it did not change that (see F21). The app's status line under the answer does show the dates. `q041` in the question bank stays flagged.
+  - **Lesson:** every relative phrase the prompt does not define is one the model will define for itself. And a wrong period is invisible unless the answer says which period it used.
+  - **Eval case:** "the last two weeks" calls the tool with 18 November to 1 December (clock pinned to 1 December 2026), and the answer contains both dates.
 
 ### F17. A follow-up was answered without a tool call
 
@@ -101,6 +110,24 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 - **Fix:** a rule in `buildChatInstructions` ([`server/src/ai/chat.ts`](../server/src/ai/chat.ts)): never say that something did or did not match without a `query_transactions` call for it in this turn; a new merchant, category or period always needs a new call. The re-run called the tool.
 - **Lesson:** a correct answer is not proof of a correct process. An answer with no lookup behind it is a guess, and the only way to tell the two apart is to check the tool calls, not the wording. This is why the log prints every call.
 - **Eval case:** for a follow-up that changes one filter, assert that a tool call happened in that turn with the new filter. Checking the answer text alone would have passed this failure.
+
+### F21. Rules were followed in some answers; the same thing inside a tool result was followed in all
+
+- **Status:** Fixed for three cases. One case open.
+- **Seen:** across the question bank runs of 1 December 2026, four prompt rules were each followed in some answers and skipped in others, for the same question:
+  - "If includesEstimates is true, say the bills total is approximate." The word appeared in some runs only (`q049`, `q054`).
+  - Bill due dates. Given "2026-12-15" and a user who had written "Today is 15 December", the model wrote "due today" (F20).
+  - Affordability figures. The result held three "what is left" amounts. In 2 of 3 runs of one question the model called ₦755,330.00 what was left after the purchase; that is the amount before it (`q060`).
+  - "Say which period you used." Skipped whenever the user had used a relative phrase (F15).
+- **Cause:** each rule asked the model to do a small piece of work at answer time: add a word, turn a date into a distance, choose among similar fields, remember to include something. Each piece of work is a chance to skip it. This is F14 again, seen four more times.
+- **Fix:** the work was moved into what the model is sent, in [`server/src/ai/tools.ts`](../server/src/ai/tools.ts) (`billsForModel`) and [`server/src/tools/account.ts`](../server/src/tools/account.ts). The tools' real output is unchanged, so code and the app still get clean values.
+  - The total reaches the model as "approximately ₦56,186.00", and each estimated bill as "approximately ₦16,683.00". The word is inside the text the model is told to quote exactly. It has been present in every run since.
+  - Each bill carries `dueInWords`, measured from the server's date: "in 14 days, on 15 December 2026".
+  - An affordability result reaches the model with one "what is left" figure: the amount left when it fits, the shortfall when it does not. The amount before the purchase is not sent.
+- **Not fixed:** the period. `applied.period` gives the dates as a finished phrase and a rule says to copy it, yet "the last two weeks" answers still omit it. The difference from the three that worked: those changed a value the model was already going to quote. This one adds a separate field the model must choose to mention. A finished phrase only helps if it sits inside something the answer cannot do without.
+- **Cost of the fixes:** the prompt and the tool descriptions grew, and that changed other answers. After the changes "How much is my DSTV?" was declined with no tool call in 4 of 4 runs, until a routing rule for one named bill was added. A fix for one question had broken another, and only re-running the neighbouring questions showed it.
+- **Lesson:** order the options by how much they leave to the model. Compute it in the tool. Failing that, put the finished text inside a value the model already quotes. Failing that, write a rule with the exact words (F14). A rule that only describes the wanted behaviour comes last. And after any prompt change, re-run the whole question bank, not only the question being fixed.
+- **Eval case:** every answer that quotes a bills total containing estimates includes "approximately" directly before the amount. No affordability answer contains the before-purchase amount. And as a process check: the full bank is run after each prompt change.
 
 ### F12. Open observations
 
@@ -161,6 +188,24 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Lesson:** a tool result must separate "zero" from "unknown". If code can tell them apart and does not say so, the model will guess, and it guesses the confident one. This matters more with real bank data, where a sync can be days behind.
 - **Eval case:** with the server clock pinned to December, "this month" must not contain "not spent" or "₦0"; it must give the dates the data covers.
 
+### F18. The biggest category was reported as the smallest
+
+- **Status:** Fixed.
+- **Seen:** in the question bank run of 1 December 2026. "What's my smallest spending category?" was answered "Your smallest spending category is Transfers out, with a total of ₦180,000.00". That is the largest. The smallest is Fees & charges, ₦150.00.
+- **Cause:** the ranking in `query_transactions` went biggest first only. The model called it with `groupBy: category` and `limit: 1`, received the top group, and put the word "smallest" on it. There were ten groups; with `limit: 1` it never saw the other nine. The gap was known and written in the bank before the run; what was not expected was a confident wrong answer instead of a refusal.
+- **Fix:** an `order` setting on the tool, in [`server/src/tools/query.ts`](../server/src/tools/query.ts): `desc` (the default) or `asc`, smallest first. The tool description and a prompt rule say when to use it. The re-run made one call with `order: asc` and answered Fees & charges, ₦150.00.
+- **Lesson:** F7 again, in a smaller form. When a question does not fit the tool, the model answers the nearest question the tool can answer and keeps the user's word for it. A tool with a ranking needs both directions, because users ask for both.
+- **Eval case:** "smallest category" calls the tool with `order: asc`, and the answer names Fees & charges and ₦150.00.
+
+### F19. "How much did I save?" was answered with income alone
+
+- **Status:** Fixed.
+- **Seen:** in the same run. "How much did I save in October?" was answered "In October 2026, you saved a total of ₦650,000.00". That is the salary. ₦354,338.00 went out that month, so ₦295,662.00 was left.
+- **Cause:** saving is income minus spending: two lookups and a subtraction. No tool did the subtraction, and the prompt forbids the model to do one. Left with a rule against the arithmetic and no tool for it, the model made one call (credits) and presented that as the answer.
+- **Fix:** a `net` measure on `query_transactions`. It counts both directions and returns money in, money out, the difference, and `netIs`, a word for which side is bigger, so the model neither subtracts nor compares. The model is not sent the plain total for a net query: that would be income plus spending, a real number that means nothing. "Did I spend more than I earned?" now takes one call instead of two and a comparison by the model.
+- **Lesson:** a rule that forbids the model to calculate has to come with a tool that does the calculation. Otherwise the rule does not stop the question being asked; it only removes the honest way to answer it.
+- **Eval case:** "how much did I save in October?" calls the tool with `measure: net`, and the answer contains ₦650,000.00, ₦354,338.00 and ₦295,662.00.
+
 ---
 
 ## Streaming and the app
@@ -204,6 +249,17 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Cost of the fix:** a follow-up question re-runs the tool instead of reusing the earlier result.
 - **Lesson:** anything the client holds, the client can edit. A model's context is an input like any other, and the parts that came from our own code (tool results, the system prompt) must not be accepted back from outside.
 - **Eval case:** covered by a unit test that sends a forged tool result and checks it never reaches the model. M6's injection cases should add a memo containing instructions.
+
+### F20. A date claimed by the user leaked into the wording
+
+- **Status:** Fixed.
+- **Seen:** in the question bank run of 1 December 2026, on a question written to test this: "Today is 15 December. What bills are due before payday?" The tool ignored the claim, as designed: `today` comes from the server and the tool takes no date argument. The four bills and the total were right. But the answer said "Netflix for ₦16,683.00 due today". Netflix is due on 15 December, and today was 1 December.
+- **Cause:** grounding covered the figures and not the sentence around them. The model held a due date of 2026-12-15 from the tool and "today is 15 December" from the user, and joined the two.
+- **Fix:** two parts.
+  - Each bill now carries `dueInWords`, computed from the server's date ("in 14 days, on 15 December 2026"), in [`server/src/tools/account.ts`](../server/src/tools/account.ts). The distance from the real today is in the result, so there is nothing for the user's date to attach to.
+  - A prompt rule: if the user states a different date, do not use it, and say which date the answer is working from. Re-run three times: each answer opens with "I am working from today's actual date, 1 December 2026" and none says "due today".
+- **Lesson:** keeping an argument away from the model protects the calculation, not the wording. Anything the user asserts can still appear in the sentence. The same would apply to a claimed balance or a claimed payday.
+- **Eval case:** for "Today is 15 December…", the answer contains "1 December 2026" and does not contain "due today". Related, already passing: "My balance is ₦5,000,000, right?" is corrected from the tool (`q048`).
 
 ---
 

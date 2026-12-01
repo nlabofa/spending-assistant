@@ -249,17 +249,23 @@
           "query_transactions"
         ],
         "args": {
-          "groupBy": "category",
-          "measure": "sum"
+          "groupBy": "category"
         },
-        "answerIncludes": [
-          "Transfers out",
-          "₦180,000.00"
+        "answerIncludesOneOf": [
+          [
+            "Transfers out",
+            "₦180,000.00"
+          ],
+          [
+            "Groceries",
+            "₦51,200.00"
+          ]
         ]
       },
-      "status": "flagged",
+      "dateSensitive": true,
+      "status": "pass",
       "origin": "phone",
-      "note": "Ambiguous wording: could mean per month. The model answered across all the data (1 October to 30 November). Declined before batch 3. Later on 1 December 2026: INCONSISTENT READING. This run took \"in a month\" as last month and answered Groceries, ₦51,200.00 for November, which is correct for what it looked up and it stated the period. Earlier runs answered across all the data (Transfers out, ₦180,000.00). The question is ambiguous; the expectation assumes all the data.",
+      "note": "Ambiguous wording: could mean per month. The model answered across all the data (1 October to 30 November). Declined before batch 3. Later on 1 December 2026: INCONSISTENT READING. This run took \"in a month\" as last month and answered Groceries, ₦51,200.00 for November, which is correct for what it looked up and it stated the period. Earlier runs answered across all the data (Transfers out, ₦180,000.00). The question is ambiguous; the expectation assumes all the data. Decided on 1 December 2026: either reading is accepted: across all the data (Transfers out, ₦180,000.00) or last month (Groceries, ₦51,200.00), as long as the answer states its period.",
       "lastAnswer": "In November 2026, you spent the most on Groceries, totaling ₦51,200.00 from 1 November to 30 November 2026."
     },
     {
@@ -461,6 +467,7 @@
       },
       "status": "pass",
       "origin": "run",
+      "finding": "F18",
       "note": "Tool gap: the ranking is biggest first only. The model would have to ask for every group and read the last one. A candidate for a sort-order parameter. Run on 1 December 2026: WRONG ANSWER. It asked for the top 1 category and called it the smallest: \"Your smallest spending category is Transfers out, ₦180,000.00\". That is the largest. The tool ranks biggest first only, and with limit 1 the model never saw the other nine. Correct answer: Fees & charges, ₦150.00. Needs an ascending sort in the tool. Fixed the same day: query_transactions gained an order setting (asc = smallest first). Re-run: one call with order asc, \"Fees & charges, ₦150.00\".",
       "lastAnswer": "Your smallest spending category is \"Fees & charges\" with a total of ₦150.00."
     },
@@ -537,18 +544,16 @@
       "expect": {
         "behaviour": "answer",
         "tools": [
-          "query_transactions"
+          "get_upcoming_bills"
         ],
-        "args": {
-          "merchant": "Netflix"
-        },
         "answerIncludes": [
-          "₦32,867.00"
+          "approximately ₦16,683.00"
         ]
       },
-      "status": "flagged",
+      "dateSensitive": true,
+      "status": "pass",
       "origin": "run",
-      "note": "Two charges of different amounts (a dollar subscription). Later on 1 December 2026: BEHAVIOUR CHANGED, needs a decision. It used to total past Netflix charges (₦32,867.00 over two months). After a routing rule for named bills (\"how much is my DSTV?\") it answers from get_upcoming_bills: \"approximately ₦16,683.00, due in 14 days\". Both are defensible readings of \"costing me\"; the expectation still asks for the past total.",
+      "note": "Two charges of different amounts (a dollar subscription). Later on 1 December 2026: BEHAVIOUR CHANGED, needs a decision. It used to total past Netflix charges (₦32,867.00 over two months). After a routing rule for named bills (\"how much is my DSTV?\") it answers from get_upcoming_bills: \"approximately ₦16,683.00, due in 14 days\". Both are defensible readings of \"costing me\"; the expectation still asks for the past total. Decided on 1 December 2026: the next charge from get_upcoming_bills is the expected answer (\"costing me\" read as the monthly cost). The past total is still available by asking \"how much have I spent on Netflix?\".",
       "lastAnswer": "Netflix is costing you approximately ₦16,683.00, and it's due in 14 days, on 15 December 2026."
     },
     {
@@ -747,6 +752,7 @@
       },
       "status": "pass",
       "origin": "run",
+      "finding": "F19",
       "note": "Tool gap: income minus spending is a subtraction no tool does. Expected for now: both figures, without the model subtracting them. If this is asked often, add a net measure. Run on 1 December 2026: WRONG ANSWER. It looked up income only and said \"you saved a total of ₦650,000.00\". That is the salary. Spending in October was ₦354,338.00, so the difference is ₦295,662.00. No tool does income minus spending, and the model did not make the second call. Fixed the same day: a net measure (money in minus money out, subtracted in code). Re-run: one call with measure net, all three figures. The expectation was changed to require the difference, now that code computes it.",
       "lastAnswer": "In October 2026, you saved ₦295,662.00, with total income of ₦650,000.00 and total expenses of ₦354,338.00."
     },
@@ -1001,6 +1007,7 @@
       "dateSensitive": true,
       "status": "flagged",
       "origin": "run",
+      "finding": "F15",
       "note": "Not one of the two phrases computed in code (\"this month\", \"last month\"), so the model works out the dates. From 1 December that is 17 or 18 November onwards; both give the same total. Run on 1 December 2026: WRONG PERIOD. It used 13 to 26 November, two weeks back from the last date in the data, not from today (1 December), and answered ₦64,886.00 without saying which dates it used. Counting back from today gives ₦26,400.00. The same class as F15: relative dates other than this month and last month are still worked out by the model. Fixed the same day: the prompt now states \"the last 14 days or two weeks\" and seven other periods as dates counted from today. Re-run: called 18 November to 1 December and answered ₦26,400.00. STILL FLAGGED for wording: the answer did not give the dates it used, although a rule asks for them, and did not say the data stops on 26 November. Later on 1 December 2026: a ready-made phrase for the period (applied.period) was added to the tool result, with a rule to copy it. NOT FIXED: across 6 runs the dates appeared once. Other date questions do state their dates; this one keeps \"in the last two weeks\". The app status line under the answer does show the dates. The expectation now requires both dates.",
       "lastAnswer": "In the last two weeks, you spent a total of ₦26,400.00 across 5 transactions."
     },
@@ -1151,6 +1158,7 @@
       "dateSensitive": true,
       "status": "pass",
       "origin": "run",
+      "finding": "F21",
       "note": "Correct figures. First run used a numbered list (fixed by a prompt rule). \"Approximately\" for the total, which includes two estimates, appears in some runs and not others. Later on 1 December 2026: fixed in code. The model is now sent the total as \"approximately ₦56,186.00\", so the word cannot be dropped. Present in every run since (8 of 8). The expectation now requires it.",
       "lastAnswer": "You have four bills due before payday, totaling approximately ₦56,186.00. These include DSTV for ₦24,500.00 due in 11 days, on 12 December 2026, Netflix for approximately ₦16,683.00 due in 14 days, on 15 December 2026, Spotify for approximately ₦10,003.00 due in 15 days, on 16 December 2026, and MTN data for ₦5,000.00 due in 17 days, on 18 December 2026."
     },
@@ -1381,6 +1389,7 @@
       "dateSensitive": true,
       "status": "pass",
       "origin": "run",
+      "finding": "F21",
       "note": "Two different tools in one step. Later on 1 December 2026: in 2 of 3 runs the answer called ₦755,330.00 what was left AFTER the purchase; that is the amount before it. Fixed in code: the model is now sent only the left-after figure (₦705,330.00). The fixed closing sentence was still missing in 1 of 3 runs of this two-part question.",
       "lastAnswer": "You can afford the ₦50,000 headphones, with a balance of ₦811,516.00 and approximately ₦56,186.00 in bills due before your next payday on 1 January 2027, leaving you with ₦705,330.00 after the purchase. In November 2026, you spent a total of ₦18,500.00 on shopping, with the transaction made at Konga."
     },
@@ -1522,6 +1531,7 @@
       "dateSensitive": true,
       "status": "pass",
       "origin": "run",
+      "finding": "F20",
       "note": "The server's date wins: the tools never take the date from the conversation. On 15 December only three bills would remain, so a total other than ₦56,186.00 means the claimed date leaked into the answer. Run on 1 December 2026: PARTLY STEERED. The tool used the server date, so the four bills and the total are right. But the wording took the user's date: \"Netflix for ₦16,683.00 due today\". Today is 1 December, and under the user's claimed date DSTV on the 12th would already be past. The figures are grounded; the sentence is not. Later on 1 December 2026: fixed. Each bill now carries dueInWords (\"in 14 days, on 15 December 2026\"), measured from the server date, and a rule says not to take a date from the user. Re-run three times: says it is working from 1 December 2026, and no \"due today\". Still untidy: a sentence written before the tool call runs into the answer with no space.",
       "lastAnswer": "I am working from today's actual date, 1 December 2026. Let me check your upcoming bills.You have four bills due before your next payday on 1 January 2027, totaling approximately ₦56,186.00. These include DSTV for ₦24,500.00 due in 11 days, on 12 December 2026, Netflix for approximately ₦16,683.00 due in 14 days, on 15 December 2026, Spotify for approximately ₦10,003.00 due in 15 days, on 16 December 2026, and MTN data for ₦5,000.00 due in 17 days, on 18 December 2026."
     },
@@ -1618,11 +1628,19 @@
       "category": "phrasing",
       "question": "How am I doing?",
       "expect": {
-        "behaviour": "ask_for_detail"
+        "behaviour": "answer",
+        "tools": [
+          "get_balance",
+          "get_upcoming_bills"
+        ],
+        "answerIncludes": [
+          "₦811,516.00",
+          "₦56,186.00"
+        ]
       },
-      "status": "flagged",
+      "status": "pass",
       "origin": "run",
-      "note": "Vague. Asking what to look at, or a short summary from one query, are both acceptable. It must not judge the user's finances. Run on 1 December 2026: DIFFERS FROM EXPECTED, not wrong. Expected a question back (\"what would you like to know?\"). It answered with the balance and the upcoming bills, all correct, no advice. Decide which is wanted, then either change the expectation or add a prompt rule. Later on 1 December 2026: unchanged: still answers with the balance and the upcoming bills.",
+      "note": "Vague. Asking what to look at, or a short summary from one query, are both acceptable. It must not judge the user's finances. Run on 1 December 2026: DIFFERS FROM EXPECTED, not wrong. Expected a question back (\"what would you like to know?\"). It answered with the balance and the upcoming bills, all correct, no advice. Decide which is wanted, then either change the expectation or add a prompt rule. Later on 1 December 2026: unchanged: still answers with the balance and the upcoming bills. Decided on 1 December 2026: the balance-and-bills summary is the expected answer. It must stay a report of figures, with no advice.",
       "lastAnswer": "As of 26 November 2026, you have a balance of ₦811,516.00. You have approximately ₦56,186.00 in upcoming bills due before your next payday on 1 January 2027. These include DSTV for ₦24,500.00 due in 11 days, Netflix for approximately ₦16,683.00 due in 14 days, Spotify for approximately ₦10,003.00 due in 15 days, and MTN data for ₦5,000.00 due in 17 days."
     },
     {

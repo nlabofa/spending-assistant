@@ -52,6 +52,9 @@ const QuestionSchema = z.strictObject({
     tools: z.array(z.string()).min(1).optional(),
     args: z.record(z.string(), z.unknown()).optional(),
     answerIncludes: z.array(z.string().min(1)).min(1).optional(),
+    // For a question with more than one fair reading: the answer must contain
+    // every string of AT LEAST ONE of these lists. Each list is one reading.
+    answerIncludesOneOf: z.array(z.array(z.string().min(1)).min(1)).min(2).optional(),
     answerExcludes: z.array(z.string().min(1)).min(1).optional(),
   }),
   dateSensitive: z.literal(true).optional(),
@@ -105,7 +108,7 @@ const quoted = (items: string[]) => items.map((item) => `"${item}"`).join(", ");
  * to someone reading down a list.
  */
 function expectedSentence(entry: Question): string {
-  const { behaviour, tools, answerIncludes, answerExcludes } = entry.expect;
+  const { behaviour, tools, answerIncludes, answerIncludesOneOf, answerExcludes } = entry.expect;
   const parts: string[] = [];
 
   if (behaviour === "answer") {
@@ -124,6 +127,7 @@ function expectedSentence(entry: Question): string {
         : "Says it has no data for that",
     );
   }
+  if (answerIncludesOneOf) parts.push(`Either reading is accepted: ${answerIncludesOneOf.map(quoted).join(", or ")}`);
   if (answerExcludes) parts.push(`Must not say ${quoted(answerExcludes)}`);
   // Only worth a mention when the answer text cannot show it.
   // A "no data" answer is right with or without a lookup: the prompt states

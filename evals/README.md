@@ -32,6 +32,7 @@ Each entry has:
 | `question`, `after` | The message, and for a follow-up the earlier user messages in the same conversation |
 | `expect.behaviour` | `answer`, `decline`, `ask_for_detail` or `no_data` |
 | `expect.tools`, `expect.args` | Which tool should be called, and the arguments that matter |
+| `expect.answerIncludesOneOf` | For a question with more than one fair reading: two or more lists, and the answer must contain every string of at least one of them |
 | `expect.answerIncludes`, `expect.answerExcludes` | Text the answer must and must not contain. Amounts are worked out from the fixtures in code, not copied from a model answer |
 | `status` | `pass`, `flagged` (the last run had a defect; the note says what) or `not_run` |
 | `origin` | `phone` (typed in the app), `run` (a scripted run during a build batch) or `proposed` (never run) |

@@ -2,7 +2,34 @@
 
 Questions that came up while building the tool loop (M3–M4), with the answers as they were given at the time, kept word for word. They explain the thinking behind [the design rule for tools](../README.md#the-design-rule-for-tools) in the README. Q4 covers the limits around the loop and conversation history, and Q5 covers answer length and tone.
 
-The background: with one tool, `get_spending(category, from, to)`, the question "Most expensive spend cat?" made the model try one call per category until its reply was cut off, and "Month I spent the most?" was answered from two categories as if it were all spending. Both are in the [findings log](findings.md#the-tool-loop) as F5 and F7. A prompt rule now makes the model decline such questions; the tool change that lets it answer them comes with P1.
+The background: with one tool, `get_spending(category, from, to)`, the question "Most expensive spend cat?" made the model try one call per category until its reply was cut off, and "Month I spent the most?" was answered from two categories as if it were all spending. Both are in the [findings log](findings.md#the-tool-loop) as F5 and F7. A prompt rule then made the model decline such questions; the tool change that lets it answer them was built in P1.
+
+## What was built (updated 1 December 2026)
+
+The answers below are kept as they were given, so several say "planned", "not built" or "what I'd build". This is where things stand now.
+
+| Discussed in | Then | Now |
+|---|---|---|
+| Q1 to Q3 | One tool, `get_spending`, and a prompt rule to decline questions across categories | Built. `query_transactions` replaced `get_spending` on the allowlist, and the decline rule is gone. `get_spending` stays in the code for the learning scripts |
+| Q2 | "This is what I'd build at P1" | Built as described, with three settings added: `direction`, `order` and the `net` measure (see the notes under Q2) |
+| Q4 | Answer-only last step, with a higher step limit | Not built yet. The limit is still 3 |
+| Q5 | Transaction rows under the answer; follow-up chips | Not built yet |
+
+The tool as built, in [`server/src/tools/query.ts`](../server/src/tools/query.ts):
+
+| Setting | Values |
+|---|---|
+| `direction` | `debit` (the default) or `credit` |
+| `from`, `to` | dates, or none for all the data |
+| `category`, `merchant`, `minAmountNaira` | optional filters |
+| `groupBy` | `category`, `month`, `merchant`, or none |
+| `measure` | `sum`, `count`, `max`, or `net` (money in minus money out) |
+| `order` | `desc` (biggest first, the default) or `asc` |
+| `limit` | 1 to 20; 10 when not given |
+
+Next to it are three account tools, in [`server/src/tools/account.ts`](../server/src/tools/account.ts): `get_balance`, `get_upcoming_bills` and `check_affordability`. They are separate tools, not more settings on the query, because they read different data (the balance, the payday rule and the recurring bills in `fixtures/account.json`) and return a different kind of answer. That follows the rule in Q2: one tool per kind of data, with parameters covering a family of questions.
+
+A user-facing description of all four is in the README: [The tools (P1)](../README.md#the-tools-p1).
 
 ---
 
@@ -61,6 +88,14 @@ So one tool can take:
 > Why: every transaction is money out or money in, and the fixture has both (two salary credits). A tool that only ever looks at debits cannot answer "how much was I paid in October?", so the model would decline a question whose answer is in the data. Direction is one more dimension of the same operation (filter, group, compute, sort), so it belongs in this tool as a filter. A separate `get_income` tool would repeat the same code and give the model two overlapping tools to choose between.
 >
 > Why it defaults to `debit`: "spending" must never include a salary or a refund. With the default, the model has to ask for credits on purpose, and the tool result states which direction was counted so the answer can be checked.
+
+> **Added 1 December 2026, after the tool was built and the question bank was run: `order` and `net`.** All 76 questions in [`evals/questions.md`](../evals/questions.md) were run against the real model. Two wrong answers, both given in a confident voice, were gaps in the table above.
+>
+> `order` (`desc` by default, or `asc`): "Sort and limit, top N" only ever sorted biggest first. Asked for the smallest category, the model asked for the top 1 and called it the smallest ([F18](findings.md)). A ranking needs both directions because users ask for both.
+>
+> `net` (a fourth measure, money in minus money out): asked "how much did I save in October?", the model looked up income and reported the salary as savings ([F19](findings.md)). Saving is two lookups and a subtraction, and the prompt forbids the model to subtract. `net` does it in code and also returns a word for which side is bigger, so the model does not compare either.
+>
+> Both are the last paragraph of "What handles everything else" below, in practice: the tool set grew from questions that were seen to fail, not from guessing every case in advance.
 
 The model's job stays small: pick the settings. The loop, the sort and the comparison all run in code, every value is still an enum or a validated field, and one tool answers dozens of question shapes. This is what I'd build at P1 instead of bolting `category?` onto `get_spending` and stopping there.
 

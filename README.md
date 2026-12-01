@@ -1,6 +1,6 @@
 # spending-assistant
 
-> **Work in progress: milestone M4 (streaming chat on the phone).** You can ask a spending question in the app; the answer streams in, and you can see which lookup it came from. Evals arrive in M5.
+> **Work in progress: extension P1 ("Can I afford this?"), built on milestone M4 (streaming chat on the phone).** You can ask about your spending, income, balance, upcoming bills and whether a purchase fits before payday; the answer streams in, and you can see which lookup it came from. Evals arrive in M5.
 > The name is a placeholder and will change.
 
 An AI spending assistant for Nigerian transactions. You ask a question in plain English ("How much did I spend on food in October?") in a React Native (Expo) app. A small TypeScript server uses an LLM to categorise transactions with structured output, calls tools that compute the real numbers in code, and streams the answer back to the phone. It runs on about 30 fake transactions in naira (₦).
@@ -41,19 +41,19 @@ The same run led to two prompt changes: eight more relative periods ("the last t
 
 A second pass moved three more things out of prompt rules and into tool results, because each rule was being followed in some answers and not others. The word "approximately" is now part of an estimated bills total as the model sees it. Each bill carries its due date as a phrase measured from today ("in 14 days, on 15 December 2026"). And an affordability result reaches the model with one "what is left" figure instead of three, after the model put the wrong one in a sentence. The pattern is the same each time: a rule asks the model to do something; a tool result that already contains it leaves nothing to skip.
 
-The model picks the settings; the loop, the sort and the comparison run in code. This tool is planned with P1. Until then a prompt rule makes the model decline questions that need totals across categories.
+The model picks the settings; the loop, the sort and the comparison run in code. This tool is `query_transactions`, built in P1. It replaced `get_spending`, the one-category tool from M3, and the prompt rule that made the model decline questions across categories is gone. What the app's tools are today: [The tools (P1)](#the-tools-p1).
 
 The full reasoning, as questions and answers from the build (who should run the loop, why not a tool per loop, when text-to-SQL would come in, and what handles everything else): [`docs/tool-design.md`](docs/tool-design.md).
 
-## What exists today (M4)
+## What exists today (M4 + P1 so far)
 
 | Part | What it does |
 |---|---|
 | `apps/mobile` | Expo SDK 58 app (TypeScript, Expo Router). Transactions list with ₦ amounts and category chips; Chat tab where you ask about your spending: the answer streams in, a collapsible row shows what was looked up, and failures have a message with Retry and Stop (see [Chat on the phone](#chat-on-the-phone-m4)). |
-| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call `get_spending`, which totals the fixtures in code (see [Ask a question](#ask-a-question-m3)). `POST /chat/stream` is the same loop streamed to the app as Server-Sent Events. Without `OPENAI_API_KEY` these return 503 and everything else still works. |
+| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call one of four tools that compute the answer from the fixtures in code: `query_transactions`, `get_balance`, `get_upcoming_bills` and `check_affordability` (see [The tools](#the-tools-p1); the loop itself is explained in [Ask a question](#ask-a-question-m3)). `POST /chat/stream` is the same loop streamed to the app as Server-Sent Events. Without `OPENAI_API_KEY` these return 503 and everything else still works. |
 | `packages/shared` | Zod schemas, TypeScript types and the category list, imported by both the app and the server. |
 | `fixtures/transactions.json` | 32 fake NGN transactions, 1 Oct to 26 Nov 2026. |
-| `fixtures/account.json` | The same fake account's balance, payday rule and recurring bills (added for P1; no tool reads it yet). Must agree with the transactions: see [Editing the fixtures](#editing-the-fixtures). |
+| `fixtures/account.json` | The same fake account's balance, payday rule and recurring bills (added for P1; read by the three account tools). Must agree with the transactions: see [Editing the fixtures](#editing-the-fixtures). |
 
 ## Architecture
 
@@ -68,12 +68,13 @@ flowchart LR
     T["GET /transactions (M1)"]
     C["POST /categorise (M2)<br/>not used by the app yet"]
     CH["POST /chat (M3, JSON)<br/>POST /chat/stream (M4, SSE)"]
-    TL["get_spending in code (M3)<br/>allowlist + 3-step limit"]
+    TL["4 tools in code (M3, P1)<br/>query_transactions, get_balance,<br/>get_upcoming_bills, check_affordability<br/>allowlist + 3-step limit"]
     IM["Import: categorise once (M5b)"]
     RV["Save reviewed category (M5b)"]
   end
 
   F[("fixtures/transactions.json")]
+  AC[("fixtures/account.json")]
   ST[("Stored categories<br/>+ needs-review flag (M5b)")]
   S["packages/shared<br/>Zod schemas, types, categories"]
   O["OpenAI API<br/>gpt-4o-mini"]
@@ -84,6 +85,7 @@ flowchart LR
   A -- "expo/fetch, streamed" --> CH
   CH --> TL
   TL -- "hand labels (M3)" --> F
+  TL -- "balance, payday, bills (P1)" --> AC
   T --> F
   C --> O
   CH --> O
@@ -170,6 +172,8 @@ pnpm --filter mobile android
 The Transactions tab shows the list. The Chat tab shows **Server: connected** when the phone can reach the server, and with `OPENAI_API_KEY` set on the server you can ask it questions.
 
 ## Ask a question (M3)
+
+> **This section is M3 as it was built.** It shows the tool loop with the first tool, `get_spending` (one category, two dates). The loop, the allowlist, the step limit and the step log are unchanged. The tool is not: since P1 the app uses [four other tools](#the-tools-p1), and `get_spending` is kept in the code, off the allowlist, for the learning scripts. The sample below is a real M3 run and is left as it was.
 
 With `OPENAI_API_KEY` in `.env` and the server running:
 
@@ -285,7 +289,7 @@ Cost of this question: 2,176 input and 60 output tokens. Step 2's input (1,210) 
 
 Known limits in M3:
 
-- **One tool.** It totals one category over one date range. Questions it cannot cover ("what is my balance?") get "I do not have that information."
+- **One tool.** It totals one category over one date range. Questions it cannot cover ("what is my balance?") get "I do not have that information." (Replaced in P1.)
 - **Hand labels.** The tool sums the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).
 - **Not measured yet.** The tests cover the code around the model with a scripted mock. Whether the real model picks the right category and dates across many questions is what the evals in M5 measure.
 - **Wording varies.** The model sometimes adds markdown bold, and it says "food dining" for the `food_dining` category.
@@ -362,14 +366,81 @@ In the app, the AI SDK's `useChat` hook reads those chunks and keeps a list of m
 
 ### Known limits in M4
 
-- **One narrow tool.** Questions that need totals across categories ("which category did I spend most on?") are declined with "I can only total one category at a time". The tool that answers them is planned with P1 ([why](docs/tool-design.md)).
+- **One narrow tool.** Questions that need totals across categories ("which category did I spend most on?") were declined with "I can only total one category at a time". (Resolved in P1 by `query_transactions`; see [The tools](#the-tools-p1).)
 - **The conversation is not saved.** It lives in the screen's memory and is gone when the app restarts. The server stores nothing.
 - **The model sees the last 20 messages.** Older ones are dropped from what it is sent, though they stay on screen.
 - **Answers are short on purpose.** The prompt asks for one or two plain-text sentences.
 - **Tested by hand on one device.** The server side has unit tests (30, with a scripted mock model). The app has no automated tests; it was checked on an arm64 Android 15 emulator in Expo Go. iOS, web and a 32-bit Android phone are untested.
-- **Prompt rules are not measured yet.** Plain text, display names and the one-category rule held on the runs so far; M5's evals measure them across many questions.
+- **Prompt rules are not measured yet.** At M4 the plain-text, display-name and one-category rules had held on a handful of runs. Since then every question in the [question bank](evals/questions.md) has been run by hand; M5's evals will run them automatically.
 
 What went wrong while building this, and what changed: [`docs/findings.md`](docs/findings.md).
+
+## The tools (P1)
+
+P1 is the first extension: "Can I afford this?". It is part-built. The tools and the prompt are done; the answer-only last step, transaction rows under the answer and follow-up chips are not (see the [Roadmap](#roadmap)).
+
+The model can call four tools. Each is plain code with unit tests, and each is on the allowlist in [`server/src/ai/tools.ts`](server/src/ai/tools.ts).
+
+| Tool | Arguments | What code returns | Example question |
+|---|---|---|---|
+| `query_transactions` | filters, `groupBy`, `measure`, `order`, `limit` | Totals, counts, a ranking or the rows, plus the filters that were applied | "Which category did I spend most on?" |
+| `get_balance` | none | The balance and the date it is from | "How much money do I have?" |
+| `get_upcoming_bills` | none | The recurring bills due before the next payday, each with its due date, and their total | "What bills are due before payday?" |
+| `check_affordability` | the price in naira | A verdict (`canAfford`), the balance, the bills before payday, and what is left or the shortfall | "Can I buy ₦85k shoes before payday?" |
+
+Code: [`server/src/tools/query.ts`](server/src/tools/query.ts) and [`server/src/tools/account.ts`](server/src/tools/account.ts). The account data is [`fixtures/account.json`](fixtures/account.json).
+
+### `query_transactions`
+
+One tool for every question about transactions. Its settings are the table in [The design rule for tools](#the-design-rule-for-tools): filters (dates, category, merchant, minimum amount, direction), `groupBy`, a measure and a sort order. A few questions, and the settings the model picks for them:
+
+| Question | Settings | Real answer |
+|---|---|---|
+| How much did I spend in October? | dates only, `measure: sum` | ₦354,338.00 across 16 transactions |
+| Which month did I spend the most? | `groupBy: month`, `limit: 1` | October 2026, ₦354,338.00 |
+| What's my smallest spending category? | `groupBy: category`, `order: asc`, `limit: 1` | Fees & charges, ₦150.00 |
+| How many Bolt rides have I taken? | `merchant: Bolt`, `measure: count` | 2 |
+| How much was I paid in October? | `direction: credit` | ₦650,000.00 |
+| How much did I save in October? | `measure: net` | ₦650,000.00 in, ₦354,338.00 out, ₦295,662.00 left |
+
+Things to know about it:
+
+- **`order`** is `desc` (biggest first, the default) or `asc`. Rank 1 is the top of whichever order was asked for.
+- **`net`** counts both directions and returns money in, money out, the difference and `netIs`, a word for which side is bigger. The model neither subtracts nor compares.
+- **Every setting is an enum, a validated date or a bounded number.** The tool is general, but there is no query language for a model, or text planted in a memo, to abuse.
+- **The result says what it did.** `applied` echoes the filters with defaults filled in, and `coverage` says which dates the data covers and whether the period asked for is outside them, so "no data" is never reported as "nothing spent" ([F16](docs/findings.md)).
+
+### The account tools
+
+- **"Today" comes from the server**, never from the model or the user. The tools take no date argument.
+- **Payday and bills are rules, not dates:** a day of the month (1 to 28) in the fixture, projected forward from today.
+- **`check_affordability` does the whole sum:** balance, minus bills due before payday, minus the price. The verdict is a boolean computed in code; the model reports it.
+- **Every affordability answer ends with a fixed sentence:** "This counts your known recurring bills, not day-to-day spending before payday."
+- **No advice.** The assistant says whether a purchase fits, not whether to make it.
+
+### What the model is sent, and what code keeps
+
+A tool's real output goes to the step log and the app. The model is sent a cut-down copy (`toModelOutput` in [`server/src/ai/tools.ts`](server/src/ai/tools.ts)), because what the model can see, it will use:
+
+| Left out or changed for the model | Why |
+|---|---|
+| Every amount in kobo | The model once quoted a kobo figure as naira ([F13](docs/findings.md)) |
+| The largest transaction, unless that was the question | It was being added to answers nobody asked it for |
+| The plain total, for a `net` query | Income plus spending is a real number that means nothing |
+| "approximately" is put in front of a bills total that includes estimates | A rule to add the word was followed only some of the time ([F21](docs/findings.md)) |
+| Two of the three "what is left" figures in an affordability result | The model put the wrong one in a sentence |
+
+### In the prompt
+
+Dates the model would otherwise work out are computed in code and stated: this month, last month, yesterday, the last 7, 14, 30 and 90 days, this week, last week and this year (`monthRange` and `relativeRanges` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts)).
+
+### Known limits in P1 so far
+
+- **The step limit is still 3,** and a run that reaches it ends with a fallback sentence. The answer-only last step is the next batch.
+- **One question still fails its check:** "How much did I spend in the last two weeks?" gets the right amount for the right dates, but the answer usually does not state the dates. The app's status line under the answer does.
+- **The model sometimes writes a sentence before a tool call** ("Let me check your upcoming bills."), and it runs into the answer.
+- **Measured by hand, not yet by evals.** All 76 questions in the [question bank](evals/questions.md) were run against the real model on 1 December 2026: 75 pass. Most were run once or twice, so that is not a measured rate.
+- **Hand labels.** The tools sum the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).
 
 ## Editing the fixtures
 
@@ -417,8 +488,8 @@ Why two files: a real bank stores the balance as its own fact and does not deriv
 | M1 | Repo, Expo app, server with a health endpoint, fixtures |
 | M2 | First structured-output call: `POST /categorise`, validated with Zod |
 | M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` |
-| **M4** | Streaming chat UI on the phone, with tool status (this) |
-| P1 | "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". Adds `get_balance` and `get_upcoming_bills` next to `get_spending` on the same allowlist, with the afford calculation in code. Also replaces the one-category limit with a parameterised spending query (filters, `groupBy`, measure, top N), so questions such as "biggest category" or "top merchant" are answered in code ([why](docs/tool-design.md)). The filters include direction (`debit` by default, or `credit`), so the same tool answers income questions such as "how much was I paid in October?". With more tools the step limit goes up, so the last step becomes answer-only: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). In the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
+| M4 | Streaming chat UI on the phone, with tool status |
+| **P1** | (in progress) "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". **Built:** `get_balance`, `get_upcoming_bills` and `check_affordability` (the afford calculation in code) on the allowlist, and `query_transactions`, a parameterised query (filters, `groupBy`, measure including `net`, sort order, top N) that replaced `get_spending`, so questions such as "biggest category" or "top merchant" are answered in code ([what was built](#the-tools-p1), [why](docs/tool-design.md)). The filters include direction (`debit` by default, or `credit`), so the same tool answers income questions such as "how much was I paid in October?". **Still to build:** with more tools the step limit goes up, so the last step becomes answer-only: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). In the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |
@@ -428,7 +499,7 @@ Why two files: a real bank stores the balance as its own fact and does not deriv
 
 ### Connecting categorisation to the app (M5b)
 
-**Today there is a gap.** `POST /categorise` works, but nothing in the app uses its answers. The transactions list shows the hand labels from `fixtures/transactions.json` (all 32 have one), and in M3 `get_spending` will sum those same labels. The endpoint's jobs until M5b are M2's learning goal (the first structured-output call) and being the target of the M5 evals.
+**Today there is a gap.** `POST /categorise` works, but nothing in the app uses its answers. The transactions list shows the hand labels from `fixtures/transactions.json` (all 32 have one), and the chat tools sum those same labels. The endpoint's jobs until M5b are M2's learning goal (the first structured-output call) and being the target of the M5 evals.
 
 **How it works once connected.** In a real spending app the user never asks for categorisation; it runs in the background:
 
