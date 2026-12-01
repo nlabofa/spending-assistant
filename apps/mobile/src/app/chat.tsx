@@ -132,6 +132,13 @@ export default function ChatScreen() {
                 message={message}
                 // Only the newest message can still be growing.
                 isStreaming={busy && index === messages.length - 1}
+                // Follow-up chips: only under the newest answer, and only once
+                // nothing is in flight (see ChatMessage).
+                onFollowUp={
+                  !busy && error === undefined && index === messages.length - 1 && message.role === 'assistant'
+                    ? send
+                    : undefined
+                }
               />
             ))}
 

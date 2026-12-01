@@ -9,6 +9,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { QueryEvidenceSchema } from '@spending-assistant/shared';
+
 import { loadTransactions } from '../data/transactions';
 import { QueryTransactionsInputSchema, queryTransactions, type QueryTransactionsInput } from './query';
 
@@ -317,4 +319,27 @@ test('the period that was applied comes back in words, ready to copy into the an
   assert.equal(period(null, '2026-10-31'), 'up to 31 October 2026');
   // No dates: say so, and say what "all" covers.
   assert.equal(period(null, null), 'all the data held, 1 October 2026 to 26 November 2026');
+});
+
+// --- P1 batch 5: the contract with the app ---
+
+test('a real result parses with the schema the app uses to draw rows under an answer', () => {
+  // The app reads the period, the count and the rows from the tool result. If
+  // a field it needs is renamed here, this fails before the phone shows nothing.
+  const evidence = QueryEvidenceSchema.parse(
+    queryTransactions(transactions, { ...everything, category: 'food_dining', from: '2026-10-01', to: '2026-10-31' }),
+  );
+  assert.equal(evidence.applied.period, '1 October 2026 to 31 October 2026');
+  assert.equal(evidence.applied.direction, 'debit');
+  assert.equal(evidence.applied.categoryLabel, 'Food & dining');
+  assert.equal(evidence.applied.merchant, null);
+  assert.equal(evidence.overall.transactionCount, 3);
+  assert.equal(evidence.transactions.length, 3);
+  assert.equal(evidence.transactionsTruncated, false);
+  // Each row carries the amount as text, formatted on the server.
+  assert.match(evidence.transactions[0]?.amountFormatted ?? '', /^₦[\d,]+\.\d{2}$/);
+
+  // A grouped result has a period and a count, and no rows to draw.
+  const grouped = QueryEvidenceSchema.parse(queryTransactions(transactions, { ...everything, groupBy: 'category' }));
+  assert.deepEqual(grouped.transactions, []);
 });

@@ -457,6 +457,8 @@ test('a bills total that includes estimates reaches the model with "approximatel
   const sentToModel = JSON.stringify(requests[2]?.prompt.filter((message) => message.role === 'tool'));
   assert.match(sentToModel, /"totalFormatted":"approximately ₦56,186.00"/);
   assert.match(sentToModel, /"billsBeforePaydayFormatted":"approximately ₦56,186.00"/);
+  // The window line is for the app (P1 batch 5); the model is not sent it.
+  assert.doesNotMatch(sentToModel, /to payday on/);
   // Only the total is marked; a figure that is not the bills total is left alone.
   assert.match(sentToModel, /"balanceFormatted":"₦811,516.00"/);
   // Code and the app still get the clean amount.

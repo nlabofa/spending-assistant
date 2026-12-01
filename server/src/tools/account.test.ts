@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Account } from '@spending-assistant/shared';
+import { BillsEvidenceSchema, type Account } from '@spending-assistant/shared';
 
 import { loadAccount } from '../data/account';
 import {
@@ -200,4 +200,14 @@ test('each bill says how far away it is from the real today, in words', () => {
   assert.deepEqual([onTheDay?.name, onTheDay?.dueInWords], ['DSTV', 'today, 12 December 2026']);
   const dayBefore = getUpcomingBills(loadAccount(), '2026-12-11').bills[0];
   assert.deepEqual([dayBefore?.name, dayBefore?.dueInWords], ['DSTV', 'tomorrow, 12 December 2026']);
+});
+
+// --- P1 batch 5: the contract with the app ---
+
+test('the bills result carries the window in words, starting at the server date', () => {
+  // The app shows this line under a bills answer. It is parsed with the same
+  // schema the app uses, so a renamed field fails here first.
+  const evidence = BillsEvidenceSchema.parse(getUpcomingBills(loadAccount(), '2026-12-01'));
+  assert.equal(evidence.period, '1 December 2026 to payday on 1 January 2027');
+  assert.equal(evidence.billCount, 4);
 });

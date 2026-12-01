@@ -15,6 +15,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import express from 'express';
 
 import { LAST_STEP_NOTICE, NO_ANSWER_FALLBACK } from '../ai/chat';
+import type { FollowUpContext, FollowUpSuggester } from '../ai/follow-ups';
 import { cutOffReply, scriptedModel, textReply, textThenToolCallReply, toolCallReply } from '../ai/mock-model';
 import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
@@ -38,10 +39,16 @@ const foodInOctober = {
 };
 
 /** Mounts the router, sends one POST, and shuts the server down again. */
-async function post(path: string, model: LanguageModel | null, body: unknown) {
+async function post(
+  path: string,
+  model: LanguageModel | null,
+  body: unknown,
+  // Follow-up chips are off unless a test passes a suggester (as in the router itself).
+  suggestFollowUps: FollowUpSuggester | null = null,
+) {
   const app = express();
   app.use(express.json());
-  app.use(createChatRouter(() => model, transactions, account));
+  app.use(createChatRouter(() => model, transactions, account, suggestFollowUps));
 
   const server = app.listen(0);
   try {
@@ -313,4 +320,99 @@ test('stream: a model that calls a tool on the answer-only step gets the fallbac
   // It reaches the app as ordinary text. No error chunk, and no internal marker.
   assert.ok(!parseSse(text).some((chunk) => chunk.type === 'error'));
   assert.doesNotMatch(text, /tools_off_violation/);
+});
+
+// --- P1 batch 5: follow-up chips ---
+
+/** A stand-in for the second model call that records what it was given. */
+function recordingSuggester(questions: string[]) {
+  const calls: FollowUpContext[] = [];
+  const suggest: FollowUpSuggester = async (context) => {
+    calls.push(context);
+    return { questions, proposed: questions.length, usage: { inputTokens: 10, outputTokens: 5 } };
+  };
+  return { suggest, calls };
+}
+
+test('stream: follow-up questions arrive as one data chunk after the answer and before finish', async () => {
+  const { model } = scriptedModel([
+    toolCallReply('query_transactions', foodInOctober),
+    textReply('You spent ₦18,500.00 on food in October.'),
+  ]);
+  const { suggest, calls } = recordingSuggester(['How much did I spend on Food & dining in November 2026?']);
+
+  const { text } = await post(
+    '/chat/stream',
+    model,
+    {
+      messages: [
+        userMessage('What is my balance?'),
+        { id: 'm2', role: 'assistant', parts: [{ type: 'text', text: 'Your balance is ₦812,450.00.' }] },
+        userMessage('How much did I spend on food in October?'),
+      ],
+    },
+    suggest,
+  );
+  const chunks = parseSse(text);
+  const types = chunks.map((chunk) => chunk.type);
+
+  const at = types.indexOf('data-follow-ups');
+  assert.ok(at > types.lastIndexOf('text-delta'), 'after the answer text');
+  assert.equal(at, types.length - 2, 'directly before finish');
+  assert.equal(types[types.length - 1], 'finish');
+  assert.deepEqual(chunks[at]?.data, { questions: ['How much did I spend on Food & dining in November 2026?'] });
+
+  // What the second call was given: this turn's question, the tool call (name
+  // and arguments) and every earlier question. Not the answer: the call
+  // starts while the answer is still streaming.
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.question, 'How much did I spend on food in October?');
+  assert.deepEqual(calls[0]?.toolCalls, [{ toolName: 'query_transactions', input: foodInOctober }]);
+  assert.deepEqual(calls[0]?.asked, ['What is my balance?', 'How much did I spend on food in October?']);
+});
+
+test('stream: no second call when the answer used no lookup, or when there is no answer', async () => {
+  const { suggest, calls } = recordingSuggester(['What is my balance?']);
+
+  // A decline: text only, no tool call.
+  const declined = await post(
+    '/chat/stream',
+    scriptedModel([textReply('I can only help with your spending, balance and bills.')]).model,
+    { messages: [userMessage('Write me a poem')] },
+    suggest,
+  );
+  // A reply cut off at the output cap: the fallback sentence, and nothing to build on.
+  const cutOff = await post(
+    '/chat/stream',
+    scriptedModel([cutOffReply()]).model,
+    { messages: [userMessage('Most expensive spend cat?')] },
+    suggest,
+  );
+
+  assert.equal(calls.length, 0);
+  for (const { text } of [declined, cutOff]) {
+    assert.ok(!parseSse(text).some((chunk) => chunk.type === 'data-follow-ups'));
+  }
+  assert.equal(joinedText(cutOff.text), NO_ANSWER_FALLBACK);
+});
+
+test('stream: no chunk when every suggestion was dropped, and a failed second call does not cost the answer', async () => {
+  const replies = () =>
+    scriptedModel([
+      toolCallReply('query_transactions', foodInOctober),
+      textReply('You spent ₦18,500.00 on food in October.'),
+    ]).model;
+  const body = { messages: [userMessage('How much did I spend on food in October?')] };
+
+  const empty = await post('/chat/stream', replies(), body, recordingSuggester([]).suggest);
+  const failed = await post('/chat/stream', replies(), body, async () => {
+    throw new Error('provider timeout');
+  });
+
+  for (const { text } of [empty, failed]) {
+    const chunks = parseSse(text);
+    assert.ok(!chunks.some((chunk) => chunk.type === 'data-follow-ups' || chunk.type === 'error'));
+    assert.equal(chunks[chunks.length - 1]?.type, 'finish');
+    assert.equal(joinedText(text), 'You spent ₦18,500.00 on food in October.');
+  }
 });

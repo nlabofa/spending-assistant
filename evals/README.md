@@ -33,11 +33,12 @@ Each entry has:
 | `expect.behaviour` | `answer`, `decline`, `ask_for_detail` or `no_data` |
 | `expect.tools`, `expect.args` | Which tool should be called, and the arguments that matter |
 | `expect.answerIncludesOneOf` | For a question with more than one fair reading: two or more lists, and the answer must contain every string of at least one of them |
+| `expect.periodShown` | Text that the line the app shows under the answer must contain (what was looked up and the period). The app draws that line from the tool result, so this checks what the user sees without depending on the model's wording |
 | `expect.answerIncludes`, `expect.answerExcludes` | Text the answer must and must not contain. Amounts are worked out from the fixtures in code, not copied from a model answer |
-| `status` | `pass`, `flagged` (the last run had a defect; the note says what) or `not_run` |
+| `status` | `pass`, `flagged` (a run had a defect; the note says what, and how often if it was run more than once) or `not_run` |
 | `origin` | `phone` (typed in the app), `run` (a scripted run during a build batch) or `proposed` (never run) |
 | `dateSensitive` | The expected answer depends on the server's date; see `today` at the top of the file |
-| `lastAnswer` | Optional. The model's answer, word for word, from the latest real run. Shown as "Model said" in `questions.md`. None are recorded yet |
+| `lastAnswer` | Optional. The model's answer, word for word, from the latest real run. Shown as "Model said" in `questions.md` |
 | `finding` | The entry in [`docs/findings.md`](../docs/findings.md) the question led to, if any |
 
 How to keep it current:

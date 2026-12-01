@@ -1,4 +1,9 @@
-import { CATEGORY_LABELS, type Category } from '@spending-assistant/shared';
+import {
+  CATEGORY_LABELS,
+  FOLLOW_UPS_PART_TYPE,
+  FollowUpsDataSchema,
+  type Category,
+} from '@spending-assistant/shared';
 import { getToolName, isToolUIPart, type UIMessage } from 'ai';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -7,7 +12,9 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDateRange, formatShortDate } from '@/lib/date';
 
+import { AnswerEvidence, billsEvidenceOf, queryEvidenceOf } from './answer-evidence';
 import { ThemedText } from './themed-text';
+import { ThemedView } from './themed-view';
 
 type MessagePart = UIMessage['parts'][number];
 
@@ -234,6 +241,23 @@ function ToolActivity({ lines, isStreaming }: { lines: string[]; isStreaming: bo
 }
 
 /**
+ * The suggested next questions for a message, or none.
+ *
+ * They arrive as one extra part on the message, after the text
+ * ({ type: "data-follow-ups", data: { questions } }). The server builds each
+ * question from a fixed template; the model only picked which templates fit.
+ * The part is still parsed here, like anything else that crossed the network.
+ */
+function followUpsOf(message: UIMessage): string[] {
+  for (const part of message.parts) {
+    if (part.type !== FOLLOW_UPS_PART_TYPE || !('data' in part)) continue;
+    const parsed = FollowUpsDataSchema.safeParse(part.data);
+    if (parsed.success) return parsed.data.questions;
+  }
+  return [];
+}
+
+/**
  * One message in the conversation.
  *
  * A UIMessage is not a string. It has a `role` and a list of `parts`, in the
@@ -245,8 +269,20 @@ function ToolActivity({ lines, isStreaming }: { lines: string[]; isStreaming: bo
  * `isStreaming` is true only for the newest message while its request is still
  * in flight. It decides what an empty message means: "still working" or
  * "finished with nothing to show".
+ *
+ * `onFollowUp` is passed only for the newest answer once it has finished. It
+ * is what makes the follow-up chips appear: an older answer's suggestions are
+ * stale, and a chip pressed mid-answer would start a second request.
  */
-export function ChatMessage({ message, isStreaming }: { message: UIMessage; isStreaming: boolean }) {
+export function ChatMessage({
+  message,
+  isStreaming,
+  onFollowUp,
+}: {
+  message: UIMessage;
+  isStreaming: boolean;
+  onFollowUp?: (question: string) => void;
+}) {
   const theme = useTheme();
   const isUser = message.role === 'user';
 
@@ -254,6 +290,12 @@ export function ChatMessage({ message, isStreaming }: { message: UIMessage; isSt
     .flatMap((part) => (part.type === 'text' ? [part.text] : []))
     .join('');
   const toolLines = message.parts.flatMap((part) => toolStatusText(part, isStreaming) ?? []);
+  // Drawn only for an assistant message that has its answer: rows that appear
+  // before the sentence they support would push it down the screen as it streams.
+  const showEvidence = !isUser && text !== '';
+  const queries = showEvidence ? queryEvidenceOf(message) : [];
+  const bills = showEvidence ? billsEvidenceOf(message) : [];
+  const followUps = onFollowUp === undefined ? [] : followUpsOf(message);
 
   if (isUser) {
     return (
@@ -295,6 +337,31 @@ export function ChatMessage({ message, isStreaming }: { message: UIMessage; isSt
           </ThemedText>
         )
       )}
+
+      {/* P1 batch 5. What was looked up, the period, and the transactions
+          behind the answer: from the tool result (server data), not from the
+          model's sentence. */}
+      <AnswerEvidence queries={queries} bills={bills} />
+
+      {followUps.length > 0 && (
+        <View style={styles.followUps}>
+          {followUps.map((question) => (
+            <Pressable
+              key={question}
+              // A tap sends the question as the next message, exactly as if it
+              // had been typed: same route, same checks on the server.
+              onPress={() => onFollowUp?.(question)}
+              accessibilityRole="button"
+              accessibilityLabel={`Ask: ${question}`}>
+              <ThemedView type="backgroundElement" style={styles.followUp}>
+                <ThemedText type="small" themeColor="tint">
+                  {question}
+                </ThemedText>
+              </ThemedView>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -328,6 +395,17 @@ const styles = StyleSheet.create({
   toolLine: {
     // Lined up with the summary text, past the chevron (16 wide + 4 gap).
     paddingLeft: 16 + Spacing.one,
+  },
+  followUps: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+    paddingTop: Spacing.one,
+  },
+  followUp: {
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    borderRadius: Spacing.four,
   },
   row: {
     flexDirection: 'row',

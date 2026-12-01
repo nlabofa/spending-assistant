@@ -1,6 +1,6 @@
 # spending-assistant
 
-> **Work in progress: extension P1 ("Can I afford this?"), built on milestone M4 (streaming chat on the phone).** You can ask about your spending, income, balance, upcoming bills and whether a purchase fits before payday; the answer streams in, and you can see which lookup it came from. Evals arrive in M5.
+> **Work in progress: extension P1 ("Can I afford this?"), built on milestone M4 (streaming chat on the phone).** You can ask about your spending, income, balance, upcoming bills and whether a purchase fits before payday; the answer streams in, the transactions behind it are listed under it, and it suggests what to ask next. Evals arrive in M5.
 > The name is a placeholder and will change.
 
 An AI spending assistant for Nigerian transactions. You ask a question in plain English ("How much did I spend on food in October?") in a React Native (Expo) app. A small TypeScript server uses an LLM to categorise transactions with structured output, calls tools that compute the real numbers in code, and streams the answer back to the phone. It runs on about 30 fake transactions in naira (₦).
@@ -49,8 +49,8 @@ The full reasoning, as questions and answers from the build (who should run the 
 
 | Part | What it does |
 |---|---|
-| `apps/mobile` | Expo SDK 58 app (TypeScript, Expo Router). Transactions list with ₦ amounts and category chips; Chat tab where you ask about your spending: the answer streams in, a collapsible row shows what was looked up, and failures have a message with Retry and Stop (see [Chat on the phone](#chat-on-the-phone-m4)). |
-| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call one of four tools that compute the answer from the fixtures in code: `query_transactions`, `get_balance`, `get_upcoming_bills` and `check_affordability` (see [The tools](#the-tools-p1); the loop itself is explained in [Ask a question](#ask-a-question-m3)). `POST /chat/stream` is the same loop streamed to the app as Server-Sent Events. Without `OPENAI_API_KEY` these return 503 and everything else still works. |
+| `apps/mobile` | Expo SDK 58 app (TypeScript, Expo Router). Transactions list with ₦ amounts and category chips; Chat tab where you ask about your spending: the answer streams in, a collapsible row shows what was looked up, the period and the transactions behind the answer are listed under it, up to three follow-up questions appear as chips, and failures have a message with Retry and Stop (see [Chat on the phone](#chat-on-the-phone-m4) and [Under the answer](#under-the-answer-rows-the-period-and-follow-up-chips)). |
+| `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call one of four tools that compute the answer from the fixtures in code: `query_transactions`, `get_balance`, `get_upcoming_bills` and `check_affordability` (see [The tools](#the-tools-p1); the loop itself is explained in [Ask a question](#ask-a-question-m3)). `POST /chat/stream` is the same loop streamed to the app as Server-Sent Events, followed by a second, small model call that picks the follow-up chips. Without `OPENAI_API_KEY` these return 503 and everything else still works. |
 | `packages/shared` | Zod schemas, TypeScript types and the category list, imported by both the app and the server. |
 | `fixtures/transactions.json` | 32 fake NGN transactions, 1 Oct to 26 Nov 2026. |
 | `fixtures/account.json` | The same fake account's balance, payday rule and recurring bills (added for P1; read by the three account tools). Must agree with the transactions: see [Editing the fixtures](#editing-the-fixtures). |
@@ -377,7 +377,7 @@ What went wrong while building this, and what changed: [`docs/findings.md`](docs
 
 ## The tools (P1)
 
-P1 is the first extension: "Can I afford this?". It is part-built. The tools, the prompt and the answer-only last step are done; transaction rows under the answer and follow-up chips are not (see the [Roadmap](#roadmap)).
+P1 is the first extension: "Can I afford this?". All ten steps are built: the tools, the prompt, the answer-only last step, the rows under the answer and the follow-up chips. It has been checked on the Android emulator, not yet on a physical phone.
 
 The model can call four tools. Each is plain code with unit tests, and each is on the allowlist in [`server/src/ai/tools.ts`](server/src/ai/tools.ts).
 
@@ -459,12 +459,66 @@ Why the server writes the notice: the note to the model also asks it to say what
 
 The cost of holding text: an answer that needs no tool (a decline, or "what is the price?") now appears all at once when its step ends, instead of word by word. An answer that follows a lookup still streams.
 
+### Under the answer: rows, the period and follow-up chips
+
+![An answer about food spending in October, with one line saying what was looked up and for which period, the three transactions behind the total, and three follow-up chips](docs/media/chat-rows-chips.png)
+
+Android emulator, real model. Three things appear under the answer bubble, and none of them is text the model wrote.
+
+| What | Where it comes from | Why |
+|---|---|---|
+| One line: what was looked up, the period, how many transactions | `applied` and `overall` in the tool result, which the server streams to the app with the answer | The model's sentence can keep the user's words ("fuel", "the last two weeks"). This line shows what the server actually used ("Transport", "18 November 2026 to 1 December 2026") |
+| The transactions behind a total (three shown, the rest one tap away) | `transactions` in the same result | The evidence for the figure, with no extra model text and no extra tokens |
+| For a bills answer: the window that was counted | `period` on the bills result, measured from the server's date | A user who typed "today is 15 December" can see the server counted from its own date |
+| Up to three follow-up chips | A second model call, then server checks | See below |
+
+The app checks each of these with a shared Zod schema before drawing it ([`packages/shared/src/chat.ts`](packages/shared/src/chat.ts)); a server test parses real tool results with the same schemas, so a renamed field fails a test before it empties the screen. Code: [`answer-evidence.tsx`](apps/mobile/src/components/answer-evidence.tsx).
+
+**The follow-up chips.** The model does not write the questions. It picks from a fixed catalog of seven kinds and fills in a month and a category, each from a closed list; server code writes the text ([`server/src/ai/follow-ups.ts`](server/src/ai/follow-ups.ts)).
+
+```text
+model:   { "kind": "spending_in_month", "month": "2026-11", "category": "food_dining" }
+server:  "How much did I spend on Food & dining in November 2026?"
+```
+
+| Check, in code | Example of what it drops |
+|---|---|
+| The reply must fit the schema (kinds, months and categories are enums) | A kind that is not in the catalog; a month there is no data for |
+| The lookup the question leads to is run, and must find something | "How much did I spend on Health in November 2026?" (nothing matches) |
+| Not something the user has asked in this conversation, and not what this turn just looked up | "What bills are due before payday?" under a bills answer |
+| At most three, no repeats | |
+
+Why a catalog and not a free sentence: every chip can be checked, no model wording reaches a button, and each template is a question shape the question bank already tests. The price is plainer chips, and nothing outside the catalog is ever offered (for example, no affordability follow-up, because that needs a price).
+
+The chips reach the app as one extra chunk at the end of the stream (`data-follow-ups`), which `useChat` turns into a part on the message. They show under the newest answer only. No second call is made when the answer used no lookup, failed, or came from the answer-only last step.
+
+**What the second call costs**, measured over the 78 questions of the bank on 1 December 2026 (`gpt-4o-mini`; 73 second calls):
+
+| | Answer (with a lookup) | Follow-up call |
+|---|---|---|
+| Input tokens, mean | 7,824 | 547 |
+| Output tokens, mean | 110 | 59 |
+| Cost at $0.15 / $0.60 per million tokens | about $0.00124 | about $0.00012 (roughly 10% more per answer) |
+| Time | 4.6 s median | 2.1 s median |
+
+The time mattered more than the money. The request stays open until the chips are ready, and in the first version the second call started when the answer finished: Send was blocked for 2.2 seconds after every answer. The call does not need the answer, only the question and the lookups, so it now starts when the first tool result comes back and runs while the model writes the answer.
+
+| When the second call starts | How long the finished answer waits for it (median / 90th percentile) |
+|---|---|
+| When the answer has finished | 2.2 s / 2.5 s |
+| When the answer's first words arrive | 1.0 s / 1.6 s |
+| When the tool result comes back (built) | 0.05 s / 0.6 s |
+
+The cost of starting early: when the model's next step is another lookup, the call that was started is out of date and is abandoned, still paid for. That happened 6 times in the run, all in the two questions written to reach the step limit. Every request logs its second call's tokens, its duration and how long it held the stream.
+
 ### Known limits in P1 so far
 
 - **The "may be incomplete" notice is blunt.** It appears on every answer written on the fifth step, including one that happened to be complete, and it does not say which part is missing.
 - **Text before a tool call is only caught in a step with no lookup before it.** In a later step it has already been sent by the time the tool call appears. A prompt rule asks the model not to write any.
-- **One question still fails its check:** "How much did I spend in the last two weeks?" gets the right amount for the right dates, but the answer usually does not state the dates. The app's status line under the answer does.
-- **Measured by hand, not yet by evals.** All 78 questions in the [question bank](evals/questions.md) were run against the real model on 1 December 2026: 77 pass. Most were run once or twice, so that is not a measured rate.
+- **The model's sentence can still keep the user's words.** "How much did I spend in the last two weeks?" gets the right amount, and the sentence does not give the dates in any of four runs. The line under the answer does, which is how that question now passes.
+- **Four questions failed one run in four, with nothing changed between runs.** All 78 questions in the [question bank](evals/questions.md) were run four times against the real model on 1 December 2026. 74 passed every time. The other four each failed once: a Transport total called "fuel", a bills total left out, a non-answer on the last step, and, the serious one, "$100 headphones" treated as ₦10,000 instead of asking for a naira price. Any single run showed between 76 and 78 of 78, so one run alone would have hidden most of them. Measuring this as a rate is M5's job.
+- **The chips are plain and repeat themselves.** "What did I spend the most on in October 2026?" was offered under 31 of the 66 answers that got chips in the last run. They are always answerable; they are not always the most interesting next question.
+- **The follow-up call is not on `POST /chat`**, the non-streaming route, only on the stream the app uses.
 - **Hand labels.** The tools sum the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).
 
 ## Editing the fixtures
@@ -514,7 +568,7 @@ Why two files: a real bank stores the balance as its own fact and does not deriv
 | M2 | First structured-output call: `POST /categorise`, validated with Zod |
 | M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` |
 | M4 | Streaming chat UI on the phone, with tool status |
-| **P1** | (in progress) "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". **Built:** `get_balance`, `get_upcoming_bills` and `check_affordability` (the afford calculation in code) on the allowlist, and `query_transactions`, a parameterised query (filters, `groupBy`, measure including `net`, sort order, top N) that replaced `get_spending`, so questions such as "biggest category" or "top merchant" are answered in code ([what was built](#the-tools-p1), [why](docs/tool-design.md)). The filters include direction (`debit` by default, or `credit`), so the same tool answers income questions such as "how much was I paid in October?". A step limit of 5 with an answer-only last step: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). **Still to build:** in the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
+| **P1** | (built; not yet on a physical phone) "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". **Built:** `get_balance`, `get_upcoming_bills` and `check_affordability` (the afford calculation in code) on the allowlist, and `query_transactions`, a parameterised query (filters, `groupBy`, measure including `net`, sort order, top N) that replaced `get_spending`, so questions such as "biggest category" or "top merchant" are answered in code ([what was built](#the-tools-p1), [why](docs/tool-design.md)). The filters include direction (`debit` by default, or `credit`), so the same tool answers income questions such as "how much was I paid in October?". A step limit of 5 with an answer-only last step: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). In the app, what was looked up, the period and the transactions behind a total are shown under the answer, drawn from the tool result and not written by the model. Suggested follow-ups as tappable chips: after an answer a second, small model call picks up to three next questions from a fixed catalog, server code writes the text and drops any that the tools would answer with "nothing matched", and tapping one sends it as the next message ([Under the answer](#under-the-answer-rows-the-period-and-follow-up-chips); Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |
