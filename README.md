@@ -27,10 +27,17 @@ It is the tool-design half of the principle this project is built on: code does 
 | Filters | date range, category, merchant, minimum amount (all optional) | "on Bolt", "in October", "over ₦10,000" |
 | Direction | `debit` (the default) or `credit` | "how much did I spend" vs "how much was I paid" |
 | `groupBy` | `category`, `month`, `merchant`, or none | "per category", "per month" |
-| Measure | `sum`, `count`, `max` | "how much", "how many", "largest" |
-| Sort and limit | top N | "biggest", "top three" |
+| Measure | `sum`, `count`, `max`, `net` (money in minus money out) | "how much", "how many", "largest", "how much did I save" |
+| Sort and limit | `order` `desc` (the default) or `asc`, and top N | "biggest", "top three", "smallest" |
 
 The direction filter was added to the plan on 1 December 2026. The fixture already holds money in (two salary credits), but a spending-only tool can never return it, so "how much was I paid in October?" would be declined although the answer is in the data. One more filter covers it; a separate income tool would repeat the same filter, group and sum. It defaults to `debit`, so a question about spending can never count a salary by accident.
+
+`order` and `net` were added the same day, after all 76 questions in the [question bank](evals/questions.md) were run against the real model. Two answers were wrong in a confident voice, and both were gaps in this table:
+
+- **"What's my smallest category?"** The ranking only went biggest first, so the model asked for the top 1 and called it the smallest. `order: asc` gives the question a setting of its own.
+- **"How much did I save in October?"** The model looked up income and reported the salary as savings. `net` does the subtraction in code and returns money in, money out, the difference, and a word for which side is bigger, so the model neither subtracts nor compares.
+
+The same run led to two prompt changes: eight more relative periods ("the last two weeks", "yesterday", "last week") are computed in code and stated as dates, and a rule tells the model to name a result by what it looked up, not by the user's word.
 
 The model picks the settings; the loop, the sort and the comparison run in code. This tool is planned with P1. Until then a prompt rule makes the model decline questions that need totals across categories.
 

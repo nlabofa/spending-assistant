@@ -12,8 +12,8 @@
  *
  *   1. filter   which transactions?    direction, dates, category, merchant, minimum amount
  *   2. group    split them by what?    category, month, merchant, or not at all
- *   3. measure  compute what?          sum, count, or the largest single one
- *   4. rank     show how many?         top N groups, biggest first
+ *   3. measure  compute what?          sum, count, the largest single one, or net (in minus out)
+ *   4. rank     in what order?         top N groups, biggest first or smallest first
  *
  * The model picks the settings. The filtering, grouping, adding and sorting all
  * happen here, where they can be tested and cannot skip a row.
@@ -93,9 +93,19 @@ export const QueryTransactionsInputSchema = z
         'Split the matching transactions into groups and rank them. Use it for "which category/month/merchant..." questions. null = one overall result.',
       ),
     measure: z
-      .enum(['sum', 'count', 'max'])
+      .enum(['sum', 'count', 'max', 'net'])
       .describe(
-        'What to rank by. sum = total amount ("how much", "biggest"). count = number of transactions ("how many", "most often"). max = the largest single transaction.',
+        'What to compute and rank by. sum = total amount ("how much", "biggest"). count = number of transactions ("how many", "most often"). max = the largest single transaction. net = money in minus money out ("how much did I save", "what was left over", "did I spend more than I earned"); net counts both directions, so `direction` is ignored.',
+      ),
+    // Added after a real run. Asked for the SMALLEST category, the model asked
+    // for the top 1 (the only order there was) and called the biggest category
+    // the smallest. A ranking with one direction answers half the ranking
+    // questions and invites a wrong answer to the other half.
+    order: z
+      .enum(['desc', 'asc'])
+      .nullable()
+      .describe(
+        'Ranking order. desc = biggest first (the default when null). asc = smallest first: use it for "smallest", "least", "lowest", "cheapest".',
       ),
     limit: z
       .number()
@@ -103,7 +113,9 @@ export const QueryTransactionsInputSchema = z
       .min(1)
       .max(MAX_LIMIT)
       .nullable()
-      .describe(`How many groups (or transactions) to return, biggest first. null = ${DEFAULT_LIMIT}. Use 1 for "the biggest".`),
+      .describe(
+        `How many groups (or transactions) to return, from the top of the ranking. null = ${DEFAULT_LIMIT}. Use 1 for "the biggest", or with order asc for "the smallest".`,
+      ),
   })
   .refine((input) => input.from === null || input.to === null || input.from <= input.to, {
     message: '`from` must be on or before `to`',
@@ -121,14 +133,42 @@ type Row = {
   amountFormatted: string;
 };
 
-/** The three measures over one set of transactions. Every group and the overall result has them. */
+/**
+ * Money in minus money out over one set of transactions (measure "net").
+ *
+ * Added after a real run. Asked "how much did I save in October?", the model
+ * looked up income only and answered "you saved ₦650,000.00": the salary. The
+ * honest answer needs income, spending and a subtraction, and the design rule
+ * says a subtraction belongs in code. So does the comparison: `netIs` says
+ * which side is bigger, so the model never has to compare two amounts.
+ */
+type Net = {
+  moneyInKobo: number;
+  moneyInFormatted: string;
+  moneyOutKobo: number;
+  moneyOutFormatted: string;
+  /** In minus out. Negative when more went out than came in. */
+  netKobo: number;
+  /** The size of the difference, without a sign: `netIs` carries the direction in words. */
+  netFormatted: string;
+  netIs: 'more_in_than_out' | 'more_out_than_in' | 'equal';
+};
+
+/** The measures over one set of transactions. Every group and the overall result has them. */
 type Measures = {
   transactionCount: number;
+  /**
+   * The sum of the amounts. For measure "net" the set holds debits AND
+   * credits, so this is not "spending"; read `net` instead. (The model is not
+   * sent this field for a net query: see queryForModel in ai/tools.ts.)
+   */
   totalKobo: number;
   totalFormatted: string;
   /** The largest single transaction's amount; null when there are none. */
   largestKobo: number | null;
   largestFormatted: string | null;
+  /** Only for measure "net"; null otherwise. */
+  net: Net | null;
 };
 
 export type QueryTransactionsResult = {
@@ -138,7 +178,8 @@ export type QueryTransactionsResult = {
    * or counted credits, it shows here and in the app's status line.
    */
   applied: {
-    direction: 'debit' | 'credit';
+    /** "both" only for measure net, which counts money in and money out. */
+    direction: 'debit' | 'credit' | 'both';
     from: string | null;
     to: string | null;
     category: Category | null;
@@ -146,7 +187,8 @@ export type QueryTransactionsResult = {
     merchant: string | null;
     minAmountFormatted: string | null;
     groupBy: 'category' | 'month' | 'merchant' | null;
-    measure: 'sum' | 'count' | 'max';
+    measure: 'sum' | 'count' | 'max' | 'net';
+    order: 'desc' | 'asc';
   };
   /**
    * The dates the data actually covers, and whether the requested period falls
@@ -160,8 +202,9 @@ export type QueryTransactionsResult = {
   /** Over every matching transaction, whatever the grouping. */
   overall: Measures;
   /**
-   * When groupBy is set: the groups, ranked by the measure, biggest first, cut
-   * to `limit`. Empty when groupBy is null.
+   * When groupBy is set: the groups, ranked by the measure in `applied.order`
+   * (biggest first unless asc was asked for), cut to `limit`. Rank 1 is the
+   * top of that order, so with asc it is the SMALLEST. Empty when groupBy is null.
    */
   groups: ({ rank: number; key: string; label: string } & Measures)[];
   /** How many groups exist in total, so "top 3 of 9" can be said honestly. */
@@ -174,16 +217,36 @@ export type QueryTransactionsResult = {
    */
   withoutMerchantName: Measures | null;
   /**
-   * When groupBy is null: the matching transactions (largest first for `max`,
-   * otherwise oldest first), cut to `limit`. Empty when grouping, to keep the
-   * result small: every byte here is sent back to the model as input tokens.
+   * When groupBy is null: the matching transactions (by amount for `max`, in
+   * `applied.order`; otherwise oldest first), cut to `limit`. Empty when
+   * grouping, and for `net` (a mixed list of debits and credits would be read
+   * as a list of purchases). Kept small because every byte here is sent back to the
+   * model as input tokens.
    */
   transactions: Row[];
   /** True when there were more matching transactions than `transactions` shows. */
   transactionsTruncated: boolean;
 };
 
-function measuresOf(rows: readonly Transaction[]): Measures {
+function netOf(rows: readonly Transaction[]): Net {
+  const sumOf = (direction: Transaction['direction']) =>
+    rows.filter((row) => row.direction === direction).reduce((sum, row) => sum + row.amountKobo, 0);
+  const moneyInKobo = sumOf('credit');
+  const moneyOutKobo = sumOf('debit');
+  const netKobo = moneyInKobo - moneyOutKobo;
+  return {
+    moneyInKobo,
+    moneyInFormatted: formatNaira(moneyInKobo),
+    moneyOutKobo,
+    moneyOutFormatted: formatNaira(moneyOutKobo),
+    netKobo,
+    // No minus sign for the model to drop or misread: the direction is a word.
+    netFormatted: formatNaira(Math.abs(netKobo)),
+    netIs: netKobo > 0 ? 'more_in_than_out' : netKobo < 0 ? 'more_out_than_in' : 'equal',
+  };
+}
+
+function measuresOf(rows: readonly Transaction[], withNet: boolean): Measures {
   // Integer kobo, as everywhere: no floating-point drift.
   const totalKobo = rows.reduce((sum, row) => sum + row.amountKobo, 0);
   const largestKobo = rows.length === 0 ? null : Math.max(...rows.map((row) => row.amountKobo));
@@ -193,6 +256,7 @@ function measuresOf(rows: readonly Transaction[]): Measures {
     totalFormatted: formatNaira(totalKobo),
     largestKobo,
     largestFormatted: largestKobo === null ? null : formatNaira(largestKobo),
+    net: withNet ? netOf(rows) : null,
   };
 }
 
@@ -200,6 +264,7 @@ function measuresOf(rows: readonly Transaction[]): Measures {
 function rankValue(measures: Measures, measure: QueryTransactionsInput['measure']): number {
   if (measure === 'count') return measures.transactionCount;
   if (measure === 'max') return measures.largestKobo ?? 0;
+  if (measure === 'net') return measures.net?.netKobo ?? 0;
   return measures.totalKobo;
 }
 
@@ -248,13 +313,18 @@ export function queryTransactions(
 ): QueryTransactionsResult {
   // The default that keeps "spending" honest: unless the model asks for
   // credits on purpose, a salary or a refund is never counted.
-  const direction = input.direction ?? 'debit';
+  // Net is the one measure that needs both directions, so it ignores the filter.
+  const isNet = input.measure === 'net';
+  const direction = isNet ? 'both' : (input.direction ?? 'debit');
+  // +1 sorts biggest first, -1 smallest first.
+  const order = input.order ?? 'desc';
+  const sign = order === 'asc' ? -1 : 1;
   const minAmountKobo = input.minAmountNaira === null ? null : Math.round(input.minAmountNaira * 100);
   const merchantNeedle = input.merchant === null ? null : input.merchant.toLowerCase();
 
   // 1. Filter.
   const matches = transactions.filter((transaction) => {
-    if (transaction.direction !== direction) return false;
+    if (direction !== 'both' && transaction.direction !== direction) return false;
     if (input.category !== null && transaction.category !== input.category) return false;
     if (minAmountKobo !== null && transaction.amountKobo < minAmountKobo) return false;
 
@@ -294,7 +364,7 @@ export function queryTransactions(
     // Rows with no merchant name cannot be ranked as a merchant. Set them
     // aside and report them separately (see the result type).
     const unnamed = groupBy === 'merchant' ? matches.filter((transaction) => transaction.merchant === null) : [];
-    if (unnamed.length > 0) withoutMerchantName = measuresOf(unnamed);
+    if (unnamed.length > 0) withoutMerchantName = measuresOf(unnamed, isNet);
     const rankable = groupBy === 'merchant' ? matches.filter((transaction) => transaction.merchant !== null) : matches;
 
     const buckets = new Map<string, { label: string; rows: Transaction[] }>();
@@ -307,10 +377,13 @@ export function queryTransactions(
 
     groupCount = buckets.size;
     groups = [...buckets.entries()]
-      .map(([key, bucket]) => ({ key, label: bucket.label, ...measuresOf(bucket.rows) }))
-      // Biggest first. Ties break on the key so the order is the same every
-      // run: a ranking that reshuffles between identical requests cannot be tested.
-      .sort((a, b) => rankValue(b, input.measure) - rankValue(a, input.measure) || a.key.localeCompare(b.key))
+      .map(([key, bucket]) => ({ key, label: bucket.label, ...measuresOf(bucket.rows, isNet) }))
+      // Biggest first, or smallest first for order asc. Ties break on the key
+      // so the order is the same every run: a ranking that reshuffles between
+      // identical requests cannot be tested.
+      .sort(
+        (a, b) => sign * (rankValue(b, input.measure) - rankValue(a, input.measure)) || a.key.localeCompare(b.key),
+      )
       .slice(0, limit)
       .map((group, index) => ({ rank: index + 1, ...group }));
   }
@@ -318,14 +391,15 @@ export function queryTransactions(
   // The rows behind an ungrouped answer.
   const ordered =
     input.measure === 'max'
-      ? [...matches].sort((a, b) => b.amountKobo - a.amountKobo || a.id.localeCompare(b.id))
+      ? [...matches].sort((a, b) => sign * (b.amountKobo - a.amountKobo) || a.id.localeCompare(b.id))
       : matches; // the fixture is already in date order
-  const rows = input.groupBy === null ? ordered.slice(0, limit).map(toRow) : [];
+  const showRows = input.groupBy === null && !isNet;
+  const rows = showRows ? ordered.slice(0, limit).map(toRow) : [];
 
   return {
     // First on purpose: the server log shows only the start of a long result,
     // and the total is the part worth seeing there.
-    overall: measuresOf(matches),
+    overall: measuresOf(matches, isNet),
     applied: {
       direction,
       from: input.from,
@@ -336,12 +410,13 @@ export function queryTransactions(
       minAmountFormatted: minAmountKobo === null ? null : formatNaira(minAmountKobo),
       groupBy: input.groupBy,
       measure: input.measure,
+      order,
     },
     coverage: { dataFrom, dataTo, periodOutsideData },
     groups,
     groupCount,
     withoutMerchantName,
     transactions: rows,
-    transactionsTruncated: input.groupBy === null && matches.length > rows.length,
+    transactionsTruncated: showRows && matches.length > rows.length,
   };
 }

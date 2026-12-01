@@ -24,6 +24,7 @@ const everything: QueryTransactionsInput = {
   minAmountNaira: null,
   groupBy: null,
   measure: 'sum',
+  order: null,
   limit: null,
 };
 
@@ -213,4 +214,94 @@ test('the input schema rejects arguments a model might get wrong', () => {
   assert.equal(parse({ ...everything, from: '2026-11-20', to: '2026-11-01' }), false); // backwards
   assert.equal(parse({ ...everything, limit: 500 }), false); // over the cap
   assert.equal(parse({ ...everything, sql: 'DROP TABLE transactions' }), false); // unknown key
+});
+
+// --- order and net: added after the question bank run of 1 December 2026 ---
+
+test('"what is my smallest category?" is the same ranking, smallest first', () => {
+  // On a real run, with no order setting, the model asked for the top 1 and
+  // called it the smallest (question q018 in evals/questions.json).
+  const result = queryTransactions(transactions, { ...everything, groupBy: 'category', order: 'asc', limit: 2 });
+
+  assert.equal(result.applied.order, 'asc');
+  assert.deepEqual(
+    result.groups.map((group) => [group.rank, group.label, group.totalFormatted]),
+    [
+      [1, 'Fees & charges', '₦150.00'],
+      [2, 'Health', '₦8,750.00'],
+    ],
+  );
+});
+
+test('order defaults to biggest first, and also orders the rows of a "max" query', () => {
+  assert.equal(queryTransactions(transactions, { ...everything, groupBy: 'category' }).applied.order, 'desc');
+
+  // "My smallest transaction": measure max, smallest first.
+  const smallest = queryTransactions(transactions, { ...everything, measure: 'max', order: 'asc', limit: 1 });
+  assert.deepEqual(
+    smallest.transactions.map((row) => [row.id, row.amountFormatted]),
+    [['txn_002', '₦50.00']],
+  );
+});
+
+test('"how much did I save in October?" is money in minus money out, subtracted in code', () => {
+  // On a real run the model looked up income only and reported the salary as
+  // savings (q031). direction is set to credit here on purpose: net ignores it.
+  const result = queryTransactions(transactions, {
+    ...everything,
+    direction: 'credit',
+    from: '2026-10-01',
+    to: '2026-10-31',
+    measure: 'net',
+  });
+
+  assert.equal(result.applied.direction, 'both');
+  assert.deepEqual(result.overall.net, {
+    moneyInKobo: 65_000_000,
+    moneyInFormatted: '₦650,000.00',
+    moneyOutKobo: 35_433_800,
+    moneyOutFormatted: '₦354,338.00',
+    netKobo: 29_566_200,
+    netFormatted: '₦295,662.00',
+    netIs: 'more_in_than_out',
+  });
+  // A mixed list of debits and credits would read as a list of purchases.
+  assert.deepEqual(result.transactions, []);
+  assert.equal(result.transactionsTruncated, false);
+});
+
+test('net can be ranked: "which month did I save the most?"', () => {
+  const result = queryTransactions(transactions, { ...everything, groupBy: 'month', measure: 'net' });
+
+  assert.deepEqual(
+    result.groups.map((group) => [group.rank, group.label, group.net?.netFormatted]),
+    [
+      [1, 'November 2026', '₦453,514.00'],
+      [2, 'October 2026', '₦295,662.00'],
+    ],
+  );
+});
+
+test('when more went out than came in, net says so in a word, not a minus sign', () => {
+  // Groceries has spending and no income, so this is the "overspent" shape.
+  const net = queryTransactions(transactions, { ...everything, category: 'groceries', measure: 'net' }).overall.net;
+
+  assert.equal(net?.netKobo, -9_355_000);
+  assert.equal(net?.netFormatted, '₦93,550.00');
+  assert.equal(net?.netIs, 'more_out_than_in');
+});
+
+test('net is null for every other measure', () => {
+  assert.equal(queryTransactions(transactions, everything).overall.net, null);
+});
+
+test('the schema requires order to be stated, and rejects unknown values', () => {
+  const parse = (input: unknown) => QueryTransactionsInputSchema.safeParse(input).success;
+  const withoutOrder = Object.fromEntries(Object.entries(everything).filter(([key]) => key !== 'order'));
+
+  assert.equal(parse(everything), true);
+  assert.equal(parse({ ...everything, order: 'asc', measure: 'net' }), true);
+  assert.equal(parse(withoutOrder), false); // strict mode: null must be explicit
+  assert.equal(parse({ ...everything, order: 'smallest' }), false);
+  assert.equal(parse({ ...everything, measure: 'average' }), false);
 });

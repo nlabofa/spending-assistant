@@ -112,16 +112,22 @@ function querySubject(input: unknown): string {
   const from = stringField(input, 'from');
   const to = stringField(input, 'to');
   const moneyIn = stringField(input, 'direction') === 'credit';
+  // measure net counts both directions; order asc ranks smallest first.
+  const net = stringField(input, 'measure') === 'net';
+  const smallestFirst = stringField(input, 'order') === 'asc';
 
   // The most specific filter names the subject.
   const what =
     merchant ??
     (category !== null && category in CATEGORY_LABELS
       ? CATEGORY_LABELS[category as Category]
-      : moneyIn
-        ? 'money in'
-        : 'all spending');
-  const grouped = groupBy === null ? what : `${what} by ${groupBy}`;
+      : net
+        ? 'money in and out'
+        : moneyIn
+          ? 'money in'
+          : 'all spending');
+  const ranked = groupBy === null ? what : `${what} by ${groupBy}`;
+  const grouped = groupBy !== null && smallestFirst ? `${ranked}, smallest first` : ranked;
 
   const when =
     from !== null && to !== null

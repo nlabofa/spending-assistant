@@ -74,8 +74,24 @@ const forModel = ({ output }: { output: unknown }) => ({ type: 'json' as const, 
  */
 const queryForModel = ({ input, output }: { input: { measure: string }; output: unknown }) => ({
   type: 'json' as const,
-  value: input.measure === 'max' ? withoutKobo(output) : withoutKeys(withoutKobo(output), ['largestFormatted']),
+  value: withoutKeys(withoutKobo(output), HIDDEN_FROM_MODEL[input.measure] ?? HIDDEN_BY_DEFAULT),
 });
+
+/**
+ * Which result fields the model is NOT sent, per measure. Each measure shows
+ * only the figures that answer it:
+ *
+ *   max   the largest transaction is the answer, so it stays; `net` goes.
+ *   net   the set mixes money in and money out, so a plain total of it is
+ *         not "spending" and the largest row is beside the point. Both go,
+ *         which leaves moneyIn, moneyOut and net as the only amounts to quote.
+ *   else  (sum, count) the largest transaction and `net` go.
+ */
+const HIDDEN_BY_DEFAULT = ['largestFormatted', 'net'];
+const HIDDEN_FROM_MODEL: Record<string, readonly string[]> = {
+  max: ['net'],
+  net: ['totalFormatted', 'largestFormatted'],
+};
 
 /** A copy of a JSON value with the named keys removed, at any depth. */
 function withoutKeys(value: JSONValue, keys: readonly string[]): JSONValue {
@@ -158,9 +174,10 @@ export function createTools({ transactions, account, today }: ToolData) {
         "Answers questions about the user's transactions by filtering, grouping and ranking them in code.",
         'Use it for every question about how much was spent or received, how many transactions, which category, month or merchant was biggest, or the largest single transaction.',
         'Make ONE call per question and let groupBy do the comparing: never call it once per category, month or merchant to compare them yourself.',
-        'Examples: total spending in a period = no category, groupBy null, measure sum. Biggest category = groupBy category, measure sum, limit 1. Month with the most spending = groupBy month. How many Bolt rides = merchant "Bolt", measure count. Largest purchase = measure max, limit 1. How much was I paid = direction credit.',
-        'The result has "applied" (the filters that were used), "overall" (totalFormatted, transactionCount and largestFormatted over everything that matched), "groups" (ranked, biggest first, when groupBy is set) and "transactions" (the rows, when groupBy is null).',
+        'Examples: total spending in a period = no category, groupBy null, measure sum. Biggest category = groupBy category, measure sum, limit 1. Month with the most spending = groupBy month. How many Bolt rides = merchant "Bolt", measure count. Largest purchase = measure max, limit 1. How much was I paid = direction credit. Smallest category = groupBy category, order asc, limit 1. How much did I save, or did I spend more than I earned = measure net.',
+        'The result has "applied" (the filters that were used), "overall" (totalFormatted, transactionCount and largestFormatted over everything that matched), "groups" (ranked in applied.order when groupBy is set: rank 1 is the biggest, or the smallest when order is asc) and "transactions" (the rows, when groupBy is null).',
         'When groupBy is merchant, withoutMerchantName holds the transfers and charges that have no merchant; they are not in the ranking.',
+        'For measure net, read "net" in overall and in each group: moneyInFormatted, moneyOutFormatted, netFormatted (the difference between them) and netIs, which says which side is bigger.',
         'A transactionCount of 0 means nothing matched. If coverage.periodOutsideData is true, the period asked for is outside the dates the data covers.',
       ].join(' '),
       inputSchema: QueryTransactionsInputSchema,

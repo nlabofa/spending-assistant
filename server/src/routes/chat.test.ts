@@ -33,6 +33,7 @@ const foodInOctober = {
   minAmountNaira: null,
   groupBy: null,
   measure: 'sum',
+  order: null,
   limit: null,
 };
 

@@ -13,7 +13,15 @@ import type { ChatStep } from '@spending-assistant/shared';
 
 import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
-import { answerQuestion, buildChatInstructions, formatChatStep, MAX_STEPS, monthRange, NO_ANSWER_FALLBACK } from './chat';
+import {
+  answerQuestion,
+  buildChatInstructions,
+  formatChatStep,
+  MAX_STEPS,
+  monthRange,
+  NO_ANSWER_FALLBACK,
+  relativeRanges,
+} from './chat';
 import { scriptedModel, textReply, toolCallReply } from './mock-model';
 
 const transactions = loadTransactions();
@@ -31,6 +39,7 @@ const foodInOctober = {
   minAmountNaira: null,
   groupBy: null,
   measure: 'sum',
+  order: null,
   limit: null,
 };
 
@@ -300,4 +309,72 @@ test('the prompt states those dates, so the model copies them', () => {
   assert.match(prompt, /"This month" is December 2026: 2026-12-01 to 2026-12-31/);
   // The rule that made the model refuse totals across categories is gone.
   assert.doesNotMatch(prompt, /one category at a time/);
+});
+
+// --- added after the question bank run of 1 December 2026 ---
+
+test('"the last two weeks" and the other relative periods count back from today', () => {
+  const byPhrase = (today: string) =>
+    Object.fromEntries(relativeRanges(today).map((range) => [range.phrase, [range.from, range.to]]));
+
+  // 1 December 2026 is a Tuesday. The data ends on 26 November; that must not matter.
+  const december = byPhrase('2026-12-01');
+  assert.deepEqual(december['yesterday'], ['2026-11-30', '2026-11-30']);
+  // N days ending today, today included: 14 days back from 1 Dec starts on 18 Nov.
+  assert.deepEqual(december['the last 14 days or two weeks'], ['2026-11-18', '2026-12-01']);
+  assert.deepEqual(december['the last 30 days'], ['2026-11-02', '2026-12-01']);
+  assert.deepEqual(december['this week'], ['2026-11-30', '2026-12-01']); // Monday to today
+  assert.deepEqual(december['last week'], ['2026-11-23', '2026-11-29']); // Monday to Sunday
+  assert.deepEqual(december['this year'], ['2026-01-01', '2026-12-01']);
+
+  // Across a year end. 1 January 2024 was a Monday.
+  const january = byPhrase('2024-01-03');
+  assert.deepEqual(january['this week'], ['2024-01-01', '2024-01-03']);
+  assert.deepEqual(january['last week'], ['2023-12-25', '2023-12-31']);
+  assert.deepEqual(january['the last 7 days'], ['2023-12-28', '2024-01-03']);
+  // And across a leap day.
+  assert.deepEqual(byPhrase('2024-03-01')['yesterday'], ['2024-02-29', '2024-02-29']);
+});
+
+test('the prompt states the relative periods and the three rules behind the flagged answers', () => {
+  const prompt = buildChatInstructions('2026-12-01', '2026-10-01', '2026-11-26');
+
+  assert.match(prompt, /the last 14 days or two weeks = 2026-11-18 to 2026-12-01/);
+  assert.match(prompt, /yesterday = 2026-11-30;/);
+  assert.match(prompt, /never from the last date in the data/);
+  assert.match(prompt, /set order to asc/);
+  assert.match(prompt, /measure net/);
+  assert.match(prompt, /Name a result by what you looked up/);
+});
+
+test('for a net question the model is sent money in, money out and the difference, and no plain total', async () => {
+  const { model, requests } = scriptedModel([
+    toolCallReply('query_transactions', {
+      ...foodInOctober,
+      category: null,
+      measure: 'net',
+    }),
+    textReply('₦650,000.00 came in and ₦354,338.00 went out, which leaves ₦295,662.00.'),
+  ]);
+
+  await answerQuestion({ model, transactions, account, question: 'How much did I save in October?', now });
+
+  const sentToModel = JSON.stringify(requests[1]?.prompt.filter((message) => message.role === 'tool'));
+  assert.match(sentToModel, /"moneyInFormatted":"₦650,000.00"/);
+  assert.match(sentToModel, /"moneyOutFormatted":"₦354,338.00"/);
+  assert.match(sentToModel, /"netFormatted":"₦295,662.00"/);
+  assert.match(sentToModel, /"netIs":"more_in_than_out"/);
+  // ₦1,004,338.00 is income PLUS spending: a real sum, and a meaningless one.
+  assert.doesNotMatch(sentToModel, /totalFormatted/);
+  assert.doesNotMatch(sentToModel, /Kobo/);
+});
+
+test('for any other measure the model is not sent the net field at all', async () => {
+  const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober), textReply('₦18,500.00.')]);
+
+  await answerQuestion({ model, transactions, account, question: 'food in October?', now });
+
+  const sentToModel = JSON.stringify(requests[1]?.prompt.filter((message) => message.role === 'tool'));
+  assert.match(sentToModel, /"totalFormatted":"₦18,500.00"/);
+  assert.doesNotMatch(sentToModel, /"net"/);
 });

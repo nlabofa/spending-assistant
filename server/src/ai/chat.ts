@@ -92,6 +92,42 @@ export function monthRange(today: string, offset: number): { name: string; from:
   return { name: `${MONTH_NAMES[month] ?? ''} ${year}`, from: `${prefix}-01`, to: `${prefix}-${String(lastDay).padStart(2, '0')}` };
 }
 
+/** `days` after an ISO date (negative = before), as an ISO date. Date.UTC is only a calendar here. */
+function addDays(date: string, days: number): string {
+  const [year = 0, month = 1, day = 1] = date.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+/**
+ * The other relative periods people use, worked out from `today`.
+ *
+ * Same reason as monthRange, found on a later run. Asked on 1 December about
+ * "the last two weeks", the model used 13 to 26 November: two weeks back from
+ * the last date in the DATA, not from today. It was not told the dates, so it
+ * picked an anchor, and picked the wrong one. These are stated in the prompt
+ * so that the phrases people actually type are copied, not derived.
+ *
+ * "The last N days" ends today and includes it, so it starts N - 1 days back.
+ * Weeks start on Monday.
+ */
+export function relativeRanges(today: string): { phrase: string; from: string; to: string }[] {
+  const lastDays = (count: number) => ({ from: addDays(today, -(count - 1)), to: today });
+  // getUTCDay: 0 is Sunday. Shifted so Monday is 0.
+  const daysSinceMonday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const monday = addDays(today, -daysSinceMonday);
+
+  return [
+    { phrase: 'yesterday', from: addDays(today, -1), to: addDays(today, -1) },
+    { phrase: 'the last 7 days', ...lastDays(7) },
+    { phrase: 'the last 14 days or two weeks', ...lastDays(14) },
+    { phrase: 'the last 30 days', ...lastDays(30) },
+    { phrase: 'the last 90 days or three months', ...lastDays(90) },
+    { phrase: 'this week', from: monday, to: today },
+    { phrase: 'last week', from: addDays(monday, -7), to: addDays(monday, -1) },
+    { phrase: 'this year', from: `${today.slice(0, 4)}-01-01`, to: today },
+  ];
+}
+
 /**
  * Builds the system prompt for one request.
  *
@@ -106,10 +142,12 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
   return [
     "You answer questions about the user's own spending and account in a Nigerian personal finance app.",
     `Today is ${today}. Dates are Nigerian local time. Amounts are in naira (₦).`,
-    // Computed in code (see monthRange) so the model copies dates instead of
-    // working them out. Only the two commonest phrases are covered; anything
-    // else ("the last two weeks") the model still derives from today's date.
+    // Computed in code (see monthRange and relativeRanges) so the model
+    // copies dates instead of working them out.
     `"This month" is ${thisMonth.name}: ${thisMonth.from} to ${thisMonth.to}. "Last month" is ${lastMonth.name}: ${lastMonth.from} to ${lastMonth.to}. Use exactly these dates for those phrases.`,
+    `Other periods, counted from today and never from the last date in the data: ${relativeRanges(today)
+      .map((range) => (range.from === range.to ? `${range.phrase} = ${range.from}` : `${range.phrase} = ${range.from} to ${range.to}`))
+      .join('; ')}. Weeks start on Monday. For any other "last N days", count back from today so that today is day N.`,
     `You only have transactions from ${dataFrom} to ${dataTo}.`,
     '',
     'Rules:',
@@ -126,6 +164,11 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
     // to refuse totals across categories: the tool does the loop. What is left
     // for the prompt is to stop it rebuilding the loop out of many calls.
     '- query_transactions does the comparing. For "which is the biggest" or "the most" questions, make one call with groupBy and read the ranking. Do not make one call per category, month or merchant, and never describe one category as overall spending.',
+    // The ranking has two directions since order was added. Without this the
+    // model asked for the top 1 and called it the smallest.
+    '- For "smallest", "least" or "lowest", set order to asc. Rank 1 is then the smallest. Never read a biggest-first ranking backwards.',
+    // Saving is income minus spending: a subtraction, so it is done in code.
+    '- For "how much did I save", "what was left over" or "did I spend more than I earned", make one query_transactions call with measure net. Give moneyInFormatted, moneyOutFormatted and netFormatted, and use netIs to say which was bigger. Describe netFormatted as money in minus money out; never present income alone as savings.',
     '- A question that gives no category means all categories: leave category null. Do not ask the user to pick one.',
     // "what about Chicken Republic?" used to be answered by re-running the
     // category query. A follow-up changes one filter and keeps the others.
@@ -138,7 +181,11 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
     '- Never say that something did or did not match without a query_transactions call for it in this turn. A new merchant, category or period always needs a new call, even when you expect the result to be empty.',
     // The tool echoes the filters it applied. Stating them in the answer lets
     // the user catch a wrong month or merchant.
-    '- Say which period you used, and the category or merchant if there was one. When the user gave no dates, say the answer covers all the data you have.',
+    '- Say which period you used, and the category or merchant if there was one. When the user gave no dates, say the answer covers all the data you have. When the user used a relative phrase such as "the last two weeks" or "yesterday", give the actual dates you used.',
+    // Found on a real run: asked about "fuel", the model totalled the whole
+    // Transport category and wrote "you spent ₦40,600.00 on fuel". The number
+    // was a real tool result with the wrong name on it.
+    '- Name a result by what you looked up, using categoryLabel or the merchant from "applied", not by the user\'s word when the two differ. If the user asks about something narrower than a category (fuel, within Transport), say the total is for the whole category and that you cannot separate that item within it.',
     '- For "can I afford this?" or "can I buy this before payday?", call check_affordability with the price. If the user gave no price, ask for it and do not call the tool. Do not call get_balance or get_upcoming_bills for these questions: check_affordability already includes both.',
     // The verdict is a boolean computed in code. The model reports it; it does
     // not get to re-derive it from the figures.
