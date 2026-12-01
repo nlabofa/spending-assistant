@@ -14,7 +14,15 @@ Cases come from `fixtures/transactions.json` (which carries hand-assigned catego
 
 [`questions.json`](questions.json) is a living list of questions for the chat assistant: every one that was run against the real model or typed into the app while building, plus proposed ones written for coverage. It exists so a question that once went wrong is never lost, and so M5's eval cases can be picked from a list instead of invented on the day.
 
-Check the file and print a summary by category:
+**To read it, open [`questions.md`](questions.md):** the same bank as one table per category, with the question, the expected answer and the status, and the notes underneath. It is generated from the JSON and must not be edited by hand. The JSON stays the single source because a script and M5's eval tool need exact fields; the Markdown is for people.
+
+After editing the JSON, rewrite the readable copy:
+
+```bash
+pnpm questions:md
+```
+
+Check the JSON and print a summary by category. This fails if `questions.md` was not regenerated:
 
 ```bash
 pnpm validate:questions
@@ -34,6 +42,7 @@ Each entry has:
 | `status` | `pass`, `flagged` (the last run had a defect; the note says what) or `not_run` |
 | `origin` | `phone` (typed in the app), `run` (a scripted run during a build batch) or `proposed` (never run) |
 | `dateSensitive` | The expected answer depends on the server's date; see `today` at the top of the file |
+| `lastAnswer` | Optional. The model's answer, word for word, from the latest real run. Shown as "Model said" in `questions.md`. None are recorded yet |
 | `finding` | The entry in [`docs/findings.md`](../docs/findings.md) the question led to, if any |
 
 How to keep it current:

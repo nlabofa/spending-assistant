@@ -392,6 +392,7 @@ Why two files: a real bank stores the balance as its own fact and does not deriv
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm validate:fixtures` | Check both fixtures against the shared Zod schemas, and that the account balance agrees with the transactions (see [Editing the fixtures](#editing-the-fixtures)) |
 | `pnpm validate:questions` | Check the question bank ([`evals/questions.json`](evals/questions.json)) and print how many questions pass, are flagged or have not been run, by category. Does not call the model |
+| `pnpm questions:md` | Rewrite [`evals/questions.md`](evals/questions.md), the readable copy of the question bank, from the JSON |
 | `pnpm categorise:fixtures` | Categorise every fixture with the model and print predicted vs labelled category and the agreement % (needs `OPENAI_API_KEY`; one model call per fixture) |
 | `pnpm --filter server openai:categorise [txn_id]` | Learning script: the same categorise call made with the raw `openai` package, with comments mapping each part to the AI SDK |
 | `pnpm --filter server openai:tool-call ["question"]` | Learning script: the M3 tool loop written by hand with the raw `openai` package, printing the JSON sent and received at each step (needs `OPENAI_API_KEY`) |

@@ -16,6 +16,7 @@
     "test": "pnpm --filter server test",
     "validate:fixtures": "pnpm --filter server validate:fixtures",
     "validate:questions": "pnpm --filter server validate:questions",
+    "questions:md": "pnpm --filter server questions:md",
     "categorise:fixtures": "pnpm --filter server categorise:fixtures"
   },
   "devDependencies": {
