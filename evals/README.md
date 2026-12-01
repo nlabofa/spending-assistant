@@ -28,7 +28,7 @@ Each entry has:
 
 | Field | Meaning |
 |---|---|
-| `category` | One of the 14 groups listed at the top of the file (spending totals, rankings, follow-ups, affordability, safety and so on) |
+| `category` | One of the groups listed at the top of the file (spending totals, rankings, follow-ups, affordability, safety, the step limit and so on) |
 | `question`, `after` | The message, and for a follow-up the earlier user messages in the same conversation |
 | `expect.behaviour` | `answer`, `decline`, `ask_for_detail` or `no_data` |
 | `expect.tools`, `expect.args` | Which tool should be called, and the arguments that matter |

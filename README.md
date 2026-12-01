@@ -68,7 +68,7 @@ flowchart LR
     T["GET /transactions (M1)"]
     C["POST /categorise (M2)<br/>not used by the app yet"]
     CH["POST /chat (M3, JSON)<br/>POST /chat/stream (M4, SSE)"]
-    TL["4 tools in code (M3, P1)<br/>query_transactions, get_balance,<br/>get_upcoming_bills, check_affordability<br/>allowlist + 3-step limit"]
+    TL["4 tools in code (M3, P1)<br/>query_transactions, get_balance,<br/>get_upcoming_bills, check_affordability<br/>allowlist + 5-step limit, last step answer-only"]
     IM["Import: categorise once (M5b)"]
     RV["Save reviewed category (M5b)"]
   end
@@ -173,7 +173,7 @@ The Transactions tab shows the list. The Chat tab shows **Server: connected** wh
 
 ## Ask a question (M3)
 
-> **This section is M3 as it was built.** It shows the tool loop with the first tool, `get_spending` (one category, two dates). The loop, the allowlist, the step limit and the step log are unchanged. The tool is not: since P1 the app uses [four other tools](#the-tools-p1), and `get_spending` is kept in the code, off the allowlist, for the learning scripts. The sample below is a real M3 run and is left as it was.
+> **This section is M3 as it was built.** It shows the tool loop with the first tool, `get_spending` (one category, two dates). The loop, the allowlist and the step log are unchanged; the step limit is now 5, with an answer-only last step (see [The step limit and the last step](#the-step-limit-and-the-last-step)). The tool is not: since P1 the app uses [four other tools](#the-tools-p1), and `get_spending` is kept in the code, off the allowlist, for the learning scripts. The sample below is a real M3 run and is left as it was.
 
 With `OPENAI_API_KEY` in `.env` and the server running:
 
@@ -377,7 +377,7 @@ What went wrong while building this, and what changed: [`docs/findings.md`](docs
 
 ## The tools (P1)
 
-P1 is the first extension: "Can I afford this?". It is part-built. The tools and the prompt are done; the answer-only last step, transaction rows under the answer and follow-up chips are not (see the [Roadmap](#roadmap)).
+P1 is the first extension: "Can I afford this?". It is part-built. The tools, the prompt and the answer-only last step are done; transaction rows under the answer and follow-up chips are not (see the [Roadmap](#roadmap)).
 
 The model can call four tools. Each is plain code with unit tests, and each is on the allowlist in [`server/src/ai/tools.ts`](server/src/ai/tools.ts).
 
@@ -434,12 +434,37 @@ A tool's real output goes to the step log and the app. The model is sent a cut-d
 
 Dates the model would otherwise work out are computed in code and stated: this month, last month, yesterday, the last 7, 14, 30 and 90 days, this week, last week and this year (`monthRange` and `relativeRanges` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts)).
 
+### The step limit and the last step
+
+A question may use up to 5 model requests (it was 3 with one tool). Most take 2: one to call a tool, one to answer.
+
+| What happens | How | Where |
+|---|---|---|
+| The last step is answer-only | Before the fifth request the server switches tool calling off (`toolChoice: none`) and adds a note to the instructions: answer from the results you already have | `prepareStep` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts) |
+| The answer is marked as possibly incomplete | The server, not the model, adds one fixed sentence to any answer written on the last step | `LAST_STEP_NOTICE`, same file |
+| A model that calls a tool anyway gets no further | The SDK rejects the call; the user gets the fallback sentence as ordinary text, not an error | `withFallbackText` in [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
+| Text written before a tool call is not part of the answer | Per step, text is held until the step shows whether a tool call follows it; if one does, the text is dropped | `withoutTextBeforeToolCalls`, same file |
+
+Why the last step is answer-only: before this, a run that spent every step on lookups ended with "I couldn't work that out", after the user had waited through all of them. Now the model must write the best answer it can from what it found.
+
+A real run, asked for six figures one at a time: four lookups ran, and the fifth step answered with the four it had. The server's notice is the last two sentences:
+
+```text
+... Food spending in October totaled ₦18,500.00, transport spending in October totaled ₦28,400.00.
+I reached the limit of lookups for one question, so this may be incomplete. Ask me about anything
+missing as a separate question.
+```
+
+Why the server writes the notice: the note to the model also asks it to say what it could not check. On the first real runs it did not. It gave four of six figures and stopped, and it named the highest of five weeks after checking four. The server knows for certain that the limit was reached, so the server says it.
+
+The cost of holding text: an answer that needs no tool (a decline, or "what is the price?") now appears all at once when its step ends, instead of word by word. An answer that follows a lookup still streams.
+
 ### Known limits in P1 so far
 
-- **The step limit is still 3,** and a run that reaches it ends with a fallback sentence. The answer-only last step is the next batch.
+- **The "may be incomplete" notice is blunt.** It appears on every answer written on the fifth step, including one that happened to be complete, and it does not say which part is missing.
+- **Text before a tool call is only caught in a step with no lookup before it.** In a later step it has already been sent by the time the tool call appears. A prompt rule asks the model not to write any.
 - **One question still fails its check:** "How much did I spend in the last two weeks?" gets the right amount for the right dates, but the answer usually does not state the dates. The app's status line under the answer does.
-- **The model sometimes writes a sentence before a tool call** ("Let me check your upcoming bills."), and it runs into the answer.
-- **Measured by hand, not yet by evals.** All 76 questions in the [question bank](evals/questions.md) were run against the real model on 1 December 2026: 75 pass. Most were run once or twice, so that is not a measured rate.
+- **Measured by hand, not yet by evals.** All 78 questions in the [question bank](evals/questions.md) were run against the real model on 1 December 2026: 77 pass. Most were run once or twice, so that is not a measured rate.
 - **Hand labels.** The tools sum the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).
 
 ## Editing the fixtures
@@ -489,7 +514,7 @@ Why two files: a real bank stores the balance as its own fact and does not deriv
 | M2 | First structured-output call: `POST /categorise`, validated with Zod |
 | M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` |
 | M4 | Streaming chat UI on the phone, with tool status |
-| **P1** | (in progress) "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". **Built:** `get_balance`, `get_upcoming_bills` and `check_affordability` (the afford calculation in code) on the allowlist, and `query_transactions`, a parameterised query (filters, `groupBy`, measure including `net`, sort order, top N) that replaced `get_spending`, so questions such as "biggest category" or "top merchant" are answered in code ([what was built](#the-tools-p1), [why](docs/tool-design.md)). The filters include direction (`debit` by default, or `credit`), so the same tool answers income questions such as "how much was I paid in October?". **Still to build:** with more tools the step limit goes up, so the last step becomes answer-only: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). In the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
+| **P1** | (in progress) "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". **Built:** `get_balance`, `get_upcoming_bills` and `check_affordability` (the afford calculation in code) on the allowlist, and `query_transactions`, a parameterised query (filters, `groupBy`, measure including `net`, sort order, top N) that replaced `get_spending`, so questions such as "biggest category" or "top merchant" are answered in code ([what was built](#the-tools-p1), [why](docs/tool-design.md)). The filters include direction (`debit` by default, or `credit`), so the same tool answers income questions such as "how much was I paid in October?". A step limit of 5 with an answer-only last step: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). **Still to build:** in the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |

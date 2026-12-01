@@ -12,6 +12,7 @@ import {
   type LanguageModel,
   pipeUIMessageStreamToResponse,
   toUIMessageStream,
+  ToolChoiceViolationError,
   type UIMessageChunk,
 } from 'ai';
 import { Router } from 'express';
@@ -20,10 +21,132 @@ import {
   answerQuestion,
   ChatError,
   formatChatStep,
+  LAST_STEP_NOTICE,
+  MAX_STEPS,
   NO_ANSWER_FALLBACK,
   streamAnswer,
 } from '../ai/chat';
 import { toModelHistory } from '../ai/history';
+
+/**
+ * A marker, never shown to anyone. toUIMessageStream turns a failed stream into
+ * an "error" chunk carrying whatever text its onError returns. For the one
+ * error that is not a failure (a tool call on the answer-only last step) we
+ * return this marker, and withFallbackText replaces that chunk with the
+ * fallback sentence.
+ */
+const TOOLS_OFF_VIOLATION = '__tools_off_violation__';
+
+/**
+ * Keeps text the model writes BEFORE a tool call out of the answer.
+ *
+ * Found in the question bank runs. Asked about fuel, the model wrote "I will
+ * check your total spending in the Transport category." and THEN called the
+ * tool. The app joins every piece of text in a message, so the user saw
+ * "...in the Transport category.You spent a total of..." with no space: a
+ * status line glued to the answer. The app already shows what was looked up,
+ * from the tool call itself, so that sentence adds nothing.
+ *
+ * The difficulty is that text arrives before we know whether a tool call
+ * follows it. So, per step:
+ *
+ *   - A step that comes straight after tool results is "the answer". Its text
+ *     is passed on as it arrives, so the answer still streams word by word.
+ *   - In any other step (the first one, mainly) text is HELD. If a tool call
+ *     then appears in that step, the held text was a preamble and is dropped.
+ *     If the step ends without one, the text was the answer (a decline, or
+ *     "what is the price?") and is sent then.
+ *
+ * The cost: an answer that needs no tool appears all at once when its step
+ * ends, instead of word by word. Those answers are a sentence long.
+ *
+ * Not covered: a preamble in a step that follows tool results (it has already
+ * been sent by the time the tool call appears). A prompt rule asks the model
+ * not to write one.
+ */
+function withoutTextBeforeToolCalls(stream: ReadableStream<UIMessageChunk>): ReadableStream<UIMessageChunk> {
+  let held: UIMessageChunk[] = [];
+  let holding = true; // the first step has no tool results before it
+  let toolCalledInStep = false;
+
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        switch (chunk.type) {
+          case 'start-step':
+            held = [];
+            toolCalledInStep = false;
+            break;
+
+          case 'text-start':
+          case 'text-delta':
+          case 'text-end':
+            if (holding && !toolCalledInStep) {
+              held.push(chunk);
+              return;
+            }
+            break;
+
+          case 'tool-input-start':
+          case 'tool-input-available':
+            // A tool call in this step: whatever text came before it was a preamble.
+            held = [];
+            toolCalledInStep = true;
+            break;
+
+          case 'finish-step':
+            // No tool call, so the held text was the answer.
+            for (const heldChunk of held) controller.enqueue(heldChunk);
+            held = [];
+            // The next step streams live only if this one ran tools.
+            holding = !toolCalledInStep;
+            break;
+
+          default:
+            break;
+        }
+        controller.enqueue(chunk);
+      },
+      // A stream that ends mid-step (an error) still delivers what was held.
+      flush(controller) {
+        for (const heldChunk of held) controller.enqueue(heldChunk);
+      },
+    }),
+  );
+}
+
+/**
+ * Marks an answer written on the answer-only last step as possibly incomplete.
+ *
+ * The streamed twin of what answerQuestion() does for POST /chat: it counts
+ * the steps as they start, and if the run reached MAX_STEPS and the model
+ * wrote an answer, adds LAST_STEP_NOTICE as one more piece of text just before
+ * the final "finish" chunk. Why the server says this and not the model: see
+ * LAST_STEP_NOTICE in ai/chat.ts.
+ */
+function withLastStepNotice(stream: ReadableStream<UIMessageChunk>): ReadableStream<UIMessageChunk> {
+  let stepsStarted = 0;
+  let sawText = false;
+  let sawError = false;
+
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        if (chunk.type === 'start-step') stepsStarted += 1;
+        if (chunk.type === 'text-delta' && chunk.delta.trim() !== '') sawText = true;
+        if (chunk.type === 'error') sawError = true;
+
+        if (chunk.type === 'finish' && stepsStarted >= MAX_STEPS && sawText && !sawError) {
+          controller.enqueue({ type: 'text-start', id: 'last-step-notice' });
+          // The app joins the pieces of text in a message, so the space matters.
+          controller.enqueue({ type: 'text-delta', id: 'last-step-notice', delta: ` ${LAST_STEP_NOTICE}` });
+          controller.enqueue({ type: 'text-end', id: 'last-step-notice' });
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
 
 /**
  * Guarantees a streamed reply contains some text.
@@ -47,6 +170,19 @@ function withFallbackText(stream: ReadableStream<UIMessageChunk>): ReadableStrea
     new TransformStream<UIMessageChunk, UIMessageChunk>({
       transform(chunk, controller) {
         if (chunk.type === 'text-delta' && chunk.delta.trim() !== '') sawText = true;
+
+        // The model asked for a tool on the answer-only last step (see
+        // TOOLS_OFF_VIOLATION). That is "no answer", not a failure: swap the
+        // error for the fallback sentence, as ordinary text.
+        if (chunk.type === 'error' && chunk.errorText === TOOLS_OFF_VIOLATION) {
+          if (!sawText) {
+            controller.enqueue({ type: 'text-start', id: 'fallback' });
+            controller.enqueue({ type: 'text-delta', id: 'fallback', delta: NO_ANSWER_FALLBACK });
+            controller.enqueue({ type: 'text-end', id: 'fallback' });
+            sawText = true;
+          }
+          return;
+        }
         // A failed run already tells the app what happened through its error chunk.
         if (chunk.type === 'error') sawError = true;
 
@@ -132,7 +268,8 @@ export function createChatRouter(
       log(
         `done: ${outcome.stepCount} step(s), ${outcome.toolCalls.length} tool call(s), ` +
           `${outcome.usage.inputTokens ?? '?'} in / ${outcome.usage.outputTokens ?? '?'} out tokens, ` +
-          `${Date.now() - startedAt} ms${outcome.hitStepLimit ? ', HIT STEP LIMIT' : ''}`,
+          `${Date.now() - startedAt} ms${outcome.stepCount >= MAX_STEPS ? ', LAST STEP WAS ANSWER-ONLY' : ''}` +
+          `${outcome.hitStepLimit ? ', HIT STEP LIMIT' : ''}`,
       );
 
       const body: ChatResponse = {
@@ -222,7 +359,8 @@ export function createChatRouter(
         log(
           `done: ${summary.stepCount} step(s), ${summary.toolCallCount} tool call(s), ` +
             `${summary.usage.inputTokens ?? '?'} in / ${summary.usage.outputTokens ?? '?'} out tokens, ` +
-            `${Date.now() - startedAt} ms${summary.hitStepLimit ? ', HIT STEP LIMIT' : ''}` +
+            `${Date.now() - startedAt} ms${summary.stepCount >= MAX_STEPS ? ', LAST STEP WAS ANSWER-ONLY' : ''}` +
+            `${summary.hitStepLimit ? ', HIT STEP LIMIT' : ''}` +
             `${summary.cutOff ? ', CUT OFF AT OUTPUT CAP' : ''}`,
         );
       },
@@ -234,13 +372,22 @@ export function createChatRouter(
     //    pipeUIMessageStreamToResponse  chunks → `data: ...` lines on an Express response
     void pipeUIMessageStreamToResponse({
       response: res,
+      // Three small filters, innermost first. Order matters:
+      //   1. preamble text is removed, so it never counts as an answer;
+      //   2. an answer from the last step gets its "may be incomplete" notice;
+      //   3. a run with no answer at all gets the fallback sentence (and no notice).
       stream: withFallbackText(
-        toUIMessageStream({
-          stream: result.stream,
-          // What the phone is told when the stream fails. Never the raw error:
-          // provider errors can echo the request, including the system prompt.
-          onError: () => STREAM_ERROR_MESSAGE,
-        }),
+        withLastStepNotice(
+          withoutTextBeforeToolCalls(
+            toUIMessageStream({
+              stream: result.stream,
+              // What the phone is told when the stream fails. Never the raw error:
+              // provider errors can echo the request, including the system prompt.
+              onError: (error) =>
+                ToolChoiceViolationError.isInstance(error) ? TOOLS_OFF_VIOLATION : STREAM_ERROR_MESSAGE,
+            }),
+          ),
+        ),
       ),
     });
   });

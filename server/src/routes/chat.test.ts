@@ -14,8 +14,8 @@ import type { LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import express from 'express';
 
-import { NO_ANSWER_FALLBACK } from '../ai/chat';
-import { cutOffReply, scriptedModel, textReply, toolCallReply } from '../ai/mock-model';
+import { LAST_STEP_NOTICE, NO_ANSWER_FALLBACK } from '../ai/chat';
+import { cutOffReply, scriptedModel, textReply, textThenToolCallReply, toolCallReply } from '../ai/mock-model';
 import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
 import { createChatRouter } from './chat';
@@ -258,4 +258,59 @@ test('stream: a provider failure mid-request reaches the app as one fixed senten
   assert.ok(!text.includes('upstream exploded'));
   // The fallback sentence is for runs that end quietly, not for failures.
   assert.equal(joinedText(text), '');
+});
+
+// --- P1 batch 4: the answer-only last step, and text written before a tool call ---
+
+test('stream: text the model writes before a tool call is not part of the answer', async () => {
+  // Seen on real runs: "Let me check your upcoming bills." then the tool call,
+  // then the answer, shown to the user as "...your upcoming bills.You have...".
+  const { model } = scriptedModel([
+    textThenToolCallReply('Let me check your spending.', 'query_transactions', foodInOctober),
+    textReply('You spent ₦18,500.00 on food in October.'),
+  ]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  assert.equal(joinedText(text), 'You spent ₦18,500.00 on food in October.');
+  // The tool call itself is still sent: the app's status line is built from it.
+  const types = parseSse(text).map((chunk) => chunk.type);
+  assert.ok(types.includes('tool-input-available'));
+  assert.ok(types.includes('tool-output-available'));
+});
+
+test('stream: an answer that needs no tool is still delivered in full', async () => {
+  // Its text is held until the step ends (no tool call came), then sent.
+  const { model } = scriptedModel([textReply('What is the price of the shoes?')]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('Can I afford new shoes?')] });
+
+  assert.equal(joinedText(text), 'What is the price of the shoes?');
+  const types = parseSse(text).map((chunk) => chunk.type);
+  assert.ok(types.indexOf('text-delta') < types.indexOf('finish-step'));
+});
+
+test('stream: after four rounds of tools the model answers on the last step, and that answer is streamed', async () => {
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model, requests } = scriptedModel([call, call, call, call, textReply('From what I found: ₦18,500.00.')]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  assert.equal(requests.length, 5);
+  assert.equal(requests[4]?.toolChoice?.type, 'none');
+  // The model's answer, then the server's notice that it may be incomplete.
+  assert.equal(joinedText(text), `From what I found: ₦18,500.00. ${LAST_STEP_NOTICE}`);
+});
+
+test('stream: a model that calls a tool on the answer-only step gets the fallback sentence, not an error', async () => {
+  const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober)]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  assert.equal(requests.length, 5);
+  // The fallback alone: there is no answer for the "may be incomplete" notice to qualify.
+  assert.equal(joinedText(text), NO_ANSWER_FALLBACK);
+  // It reaches the app as ordinary text. No error chunk, and no internal marker.
+  assert.ok(!parseSse(text).some((chunk) => chunk.type === 'error'));
+  assert.doesNotMatch(text, /tools_off_violation/);
 });

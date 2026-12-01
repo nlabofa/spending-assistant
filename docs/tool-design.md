@@ -12,7 +12,7 @@ The answers below are kept as they were given, so several say "planned", "not bu
 |---|---|---|
 | Q1 to Q3 | One tool, `get_spending`, and a prompt rule to decline questions across categories | Built. `query_transactions` replaced `get_spending` on the allowlist, and the decline rule is gone. `get_spending` stays in the code for the learning scripts |
 | Q2 | "This is what I'd build at P1" | Built as described, with three settings added: `direction`, `order` and the `net` measure (see the notes under Q2) |
-| Q4 | Answer-only last step, with a higher step limit | Not built yet. The limit is still 3 |
+| Q4 | Answer-only last step, with a higher step limit | Built. The limit is 5; on the fifth step tool calling is switched off and the model answers from what it has. One addition to what Q4 describes: the server adds a fixed "this may be incomplete" sentence to such an answer, because on real runs the model did not say what it had left unchecked |
 | Q5 | Transaction rows under the answer; follow-up chips | Not built yet |
 
 The tool as built, in [`server/src/tools/query.ts`](../server/src/tools/query.ts):

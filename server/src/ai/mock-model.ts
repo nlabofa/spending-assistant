@@ -31,6 +31,17 @@ export const toolCallReply = (toolName: string, input: unknown) => ({
  * This is what a real model produced for "Most expensive spend cat?": it tried
  * one call per category and ran out of tokens.
  */
+/** A sentence, then a tool call, in one reply: the "Let me check..." shape seen on real runs. */
+export const textThenToolCallReply = (text: string, toolName: string, input: unknown) => ({
+  content: [
+    { type: 'text' as const, text },
+    { type: 'tool-call' as const, toolCallId: 'call_1', toolName, input: JSON.stringify(input) },
+  ],
+  finishReason: { unified: 'tool-calls' as const, raw: undefined },
+  usage,
+  warnings: [],
+});
+
 export const cutOffReply = () => ({
   content: [
     { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'query_transactions', input: '{"category":' },
@@ -51,6 +62,7 @@ export const textReply = (text: string) => ({
 type Reply =
   | ReturnType<typeof toolCallReply>
   | ReturnType<typeof textReply>
+  | ReturnType<typeof textThenToolCallReply>
   | ReturnType<typeof cutOffReply>;
 
 // The chunk type a provider streams, read off the mock's own doStream so we do
@@ -85,7 +97,11 @@ function toStreamChunks(reply: Reply): StreamChunk[] {
  * generateText (doGenerate) and streamText (doStream) from the same script.
  */
 export function scriptedModel(replies: Reply[]) {
-  const requests: { tools?: { name: string }[]; prompt: { role: string }[] }[] = [];
+  const requests: {
+    tools?: { name: string }[];
+    toolChoice?: { type: string };
+    prompt: { role: string; content?: unknown }[];
+  }[] = [];
   let index = 0;
   const next = (options: unknown) => {
     requests.push(options as (typeof requests)[number]);

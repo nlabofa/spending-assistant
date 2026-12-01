@@ -17,6 +17,9 @@ import {
   answerQuestion,
   buildChatInstructions,
   formatChatStep,
+  isLastAllowedStep,
+  LAST_STEP_NOTE,
+  LAST_STEP_NOTICE,
   MAX_STEPS,
   monthRange,
   NO_ANSWER_FALLBACK,
@@ -111,15 +114,65 @@ test('arguments that fail the schema never reach our function', async () => {
 });
 
 test('a model that never stops calling tools is cut off at MAX_STEPS', async () => {
-  // The same tool call forever: the mock repeats its last reply.
+  // The same tool call forever: the mock repeats its last reply. A real
+  // provider cannot call a tool on the last step (tools are switched off for
+  // it); the mock ignores that, which makes it the worst case.
   const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober)]);
 
   const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
 
-  assert.equal(requests.length, MAX_STEPS); // no fourth request was made
-  assert.equal(outcome.stepCount, MAX_STEPS);
+  assert.equal(requests.length, MAX_STEPS); // no sixth request was made
+  // Four tool rounds ran. The fifth reply was refused, so it is not a step.
+  assert.equal(outcome.stepCount, MAX_STEPS - 1);
+  assert.equal(outcome.toolCalls.length, MAX_STEPS - 1);
   assert.equal(outcome.hitStepLimit, true);
   assert.equal(outcome.answer, NO_ANSWER_FALLBACK);
+});
+
+test('the last allowed step is answer-only: tools are switched off and the model is told so', async () => {
+  // Four rounds of tool calls, then the model answers on the fifth request.
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model, requests } = scriptedModel([call, call, call, call, textReply('From what I found: ₦18,500.00.')]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
+
+  // Requests 1 to 4 may call tools; request 5 may not.
+  assert.deepEqual(
+    requests.map((request) => request.toolChoice?.type),
+    ['auto', 'auto', 'auto', 'auto', 'none'],
+  );
+  // The note is in the instructions of the last request only.
+  const instructionsOf = (index: number) => JSON.stringify(requests[index]?.prompt.filter((m) => m.role === 'system'));
+  assert.ok(instructionsOf(MAX_STEPS - 1).includes(LAST_STEP_NOTE));
+  assert.ok(!instructionsOf(MAX_STEPS - 2).includes(LAST_STEP_NOTE));
+  // The rest of the prompt is still there: the note is added, not swapped in.
+  assert.match(instructionsOf(MAX_STEPS - 1), /Every amount in your answer must come from a tool result/);
+
+  // The user gets the model's answer, not the fallback sentence, and the
+  // SERVER adds that it may be incomplete. The model is asked to say so too,
+  // but on real runs it did not.
+  assert.equal(outcome.answer, `From what I found: ₦18,500.00. ${LAST_STEP_NOTICE}`);
+  assert.equal(outcome.hitStepLimit, false);
+  assert.equal(outcome.stepCount, MAX_STEPS);
+});
+
+test('an ordinary two-step question never reaches the answer-only step', async () => {
+  const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober), textReply('₦18,500.00.')]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'food in October?', now });
+
+  assert.deepEqual(requests.map((request) => request.toolChoice?.type), ['auto', 'auto']);
+  assert.ok(!JSON.stringify(requests[1]?.prompt).includes(LAST_STEP_NOTE));
+  // And an ordinary answer carries no notice.
+  assert.equal(outcome.answer, '₦18,500.00.');
+});
+
+test('which step is the last one', () => {
+  assert.equal(MAX_STEPS, 5);
+  // The SDK counts steps from 0.
+  assert.equal(isLastAllowedStep(0), false);
+  assert.equal(isLastAllowedStep(MAX_STEPS - 2), false);
+  assert.equal(isLastAllowedStep(MAX_STEPS - 1), true);
 });
 
 test('every step is reported as it finishes, with tool, arguments, result and tokens', async () => {
