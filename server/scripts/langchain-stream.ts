@@ -28,6 +28,10 @@
  * What LangChain does NOT give us is the other half of M4: the stream to the
  * phone. `toUIMessageStream` + `useChat` are AI SDK features; with LangChain
  * you would write that wire format yourself or use an adapter.
+ *
+ * FROZEN AT M3: this script uses the first tool, get_spending, and its own
+ * prompt from scripts/m3-prompt.ts, not the app's. It shows how the loop
+ * works, not how the app answers today. See m3-prompt.ts for why.
  */
 import {
   type AIMessageChunk,
@@ -40,11 +44,12 @@ import { tool } from '@langchain/core/tools';
 import { concat } from '@langchain/core/utils/stream';
 import { ChatOpenAI } from '@langchain/openai';
 
-import { buildChatInstructions, dataRange, lagosDate, MAX_STEPS } from '../src/ai/chat';
+import { dataRange, lagosDate } from '../src/ai/chat';
 import { MODEL_ID } from '../src/ai/model';
 import { loadTransactions } from '../src/data/transactions';
 import { env } from '../src/env';
 import { GetSpendingInputSchema, getSpending } from '../src/tools/spending';
+import { buildM3Instructions, M3_MAX_STEPS } from './m3-prompt';
 
 if (env.OPENAI_API_KEY === undefined) {
   console.error('OPENAI_API_KEY is not set. Add it to the repo-root .env, then run again.');
@@ -83,7 +88,7 @@ const toolsByName = new Map<string, typeof getSpendingTool>([[getSpendingTool.na
 const modelWithTools = model.bindTools([getSpendingTool], { strict: true });
 
 const messages: BaseMessage[] = [
-  new SystemMessage(buildChatInstructions(lagosDate(new Date()), range.from, range.to)),
+  new SystemMessage(buildM3Instructions(lagosDate(new Date()), range.from, range.to)),
   new HumanMessage(question),
 ];
 
@@ -95,7 +100,7 @@ let answered = false;
 
 try {
   // [8] The same for loop as the tool-call script.
-  for (let step = 1; step <= MAX_STEPS; step += 1) {
+  for (let step = 1; step <= M3_MAX_STEPS; step += 1) {
     console.log(`\n--- step ${step}: request sent ---`);
     const startedAt = Date.now();
     const log = (line: string) => console.log(`+${String(Date.now() - startedAt).padStart(5)}ms  ${line}`);
@@ -191,7 +196,7 @@ try {
   }
 
   if (!answered) {
-    console.log(`\n--- no answer: stopped at the limit of ${MAX_STEPS} steps, or the stream broke ---`);
+    console.log(`\n--- no answer: stopped at the limit of ${M3_MAX_STEPS} steps, or the stream broke ---`);
   }
 
   console.log('\n--- usage, summed over all steps ---');

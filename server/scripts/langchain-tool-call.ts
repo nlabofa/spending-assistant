@@ -25,6 +25,10 @@
  * ready-made loop is a separate layer: `createAgent` in the `langchain` package,
  * built on LangGraph. That is the equivalent of `stopWhen`, and it is not
  * installed in this repo.
+ *
+ * FROZEN AT M3: this script uses the first tool, get_spending, and its own
+ * prompt from scripts/m3-prompt.ts, not the app's. It shows how the loop
+ * works, not how the app answers today. See m3-prompt.ts for why.
  */
 import {
   type AIMessage,
@@ -36,11 +40,12 @@ import {
 import { tool } from '@langchain/core/tools';
 import { ChatOpenAI } from '@langchain/openai';
 
-import { buildChatInstructions, dataRange, lagosDate, MAX_STEPS } from '../src/ai/chat';
+import { dataRange, lagosDate } from '../src/ai/chat';
 import { MODEL_ID } from '../src/ai/model';
 import { loadTransactions } from '../src/data/transactions';
 import { env } from '../src/env';
 import { GetSpendingInputSchema, getSpending } from '../src/tools/spending';
+import { buildM3Instructions, M3_MAX_STEPS } from './m3-prompt';
 
 if (env.OPENAI_API_KEY === undefined) {
   console.error('OPENAI_API_KEY is not set. Add it to the repo-root .env, then run again.');
@@ -98,7 +103,7 @@ const modelWithTools = model.bindTools([getSpendingTool], { strict: true });
 // The conversation. Same idea as the `input` array in the raw script, but each
 // entry is a message object: SystemMessage, HumanMessage, AIMessage, ToolMessage.
 const messages: BaseMessage[] = [
-  new SystemMessage(buildChatInstructions(lagosDate(new Date()), range.from, range.to)),
+  new SystemMessage(buildM3Instructions(lagosDate(new Date()), range.from, range.to)),
   new HumanMessage(question),
 ];
 
@@ -112,8 +117,8 @@ let outputTokens = 0;
 let answered = false;
 
 try {
-  // [8] AI SDK: stopWhen: isStepCount(MAX_STEPS). A plain for loop again.
-  for (let step = 1; step <= MAX_STEPS; step += 1) {
+  // [8] AI SDK: stopWhen: isStepCount(M3_MAX_STEPS). A plain for loop again.
+  for (let step = 1; step <= M3_MAX_STEPS; step += 1) {
     // [2] One step = one request. `.invoke` is the method every Runnable has.
     const reply: AIMessage = await modelWithTools.invoke(messages);
 
@@ -184,7 +189,7 @@ try {
 
   if (!answered) {
     // AI SDK: finishReason "tool-calls" on the last step; hitStepLimit in chat.ts.
-    console.log(`\n--- no answer: stopped at the limit of ${MAX_STEPS} steps ---`);
+    console.log(`\n--- no answer: stopped at the limit of ${M3_MAX_STEPS} steps ---`);
   }
 
   console.log('\n--- usage, summed over all steps ---');
