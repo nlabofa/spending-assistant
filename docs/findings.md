@@ -45,6 +45,8 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 | [F19](#f19-how-much-did-i-save-was-answered-with-income-alone) | "How much did I save?" was answered with income alone | Tools | P1 | Fixed |
 | [F20](#f20-a-date-claimed-by-the-user-leaked-into-the-wording) | A date claimed by the user leaked into the wording | Security | P1 | Fixed |
 | [F21](#f21-rules-were-followed-in-some-answers-the-same-thing-inside-a-tool-result-was-followed-in-all) | Rules were followed in some answers; the same thing inside a tool result was followed in all | Prompt | P1 | Fixed; one part open |
+| [F22](#f22-on-its-last-step-the-model-answered-from-part-of-the-data-and-did-not-say-so) | On its last step the model answered from part of the data and did not say so | Loop | P1 | Fixed |
+| [F23](#f23-a-sentence-written-before-a-tool-call-ran-into-the-answer) | A sentence written before a tool call ran into the answer | Streaming | P1 | Fixed (two costs) |
 
 ---
 
@@ -206,6 +208,16 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Lesson:** a rule that forbids the model to calculate has to come with a tool that does the calculation. Otherwise the rule does not stop the question being asked; it only removes the honest way to answer it.
 - **Eval case:** "how much did I save in October?" calls the tool with `measure: net`, and the answer contains ₦650,000.00, ₦354,338.00 and ₦295,662.00.
 
+### F22. On its last step the model answered from part of the data and did not say so
+
+- **Status:** Fixed.
+- **Seen:** in P1 batch 4, on the real model, with two questions written to need more than the limit of 5 steps (`q077`, `q078`). Four lookups ran, then the last step had tool calling switched off and a note in the instructions: answer from what you have, and say which part you could not check. The model answered, and left the second half of the note out. Asked for six figures, it gave four and stopped. Asked which of five weeks was highest, it named one after checking four. It was the right week, but nothing had checked the fifth.
+- **Cause:** F14 and F21 again. "Say which part you could not check" asks the model to work out what is missing and then to choose to admit it. With four results in front of it, the answer looked finished.
+- **Fix:** the server writes the sentence, because the server is the one that knows the limit was reached. `LAST_STEP_NOTICE` in [`server/src/ai/chat.ts`](../server/src/ai/chat.ts) is added to any answer written on the last step: by `answerQuestion` for the JSON route, and by `withLastStepNotice` in [`server/src/routes/chat.ts`](../server/src/routes/chat.ts) for the stream. A model that calls a tool on that step anyway makes the SDK throw `ToolChoiceViolationError`; both routes turn that into the ordinary "could not work that out" text, not an error.
+- **Lesson:** a partial answer that reads like a full one is worse than no answer. Whether a run was cut short is a fact about the loop, so the code that runs the loop should report it. Do not ask the model to describe a limit it cannot see.
+- **Limit of the fix:** the notice is general. It says the answer may be incomplete, not which part is missing. Saying which part would need the model.
+- **Eval case:** a question that needs more than 5 steps ends in exactly 5, the last with no tool call, and the answer ends with the notice, character for character. An ordinary question never contains it.
+
 ---
 
 ## Streaming and the app
@@ -235,6 +247,19 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Cause:** the stopped question is still in the conversation history, unanswered, so the model answers it along with the new one.
 - **Fix:** none. The alternative is to drop a stopped question from the history.
 - **Lesson:** the conversation the model sees is whatever the client sends, including turns the user thinks were cancelled.
+
+### F23. A sentence written before a tool call ran into the answer
+
+- **Status:** Fixed, with two costs.
+- **Seen:** in the question bank runs of 1 December 2026 (`q023`, `q070`). The model wrote "Let me check your upcoming bills." and then called the tool. On screen that sentence sat directly against the answer, with no space between them.
+- **Cause:** a model may write text and call a tool in the same step. The stream carries both, and the app joins every piece of text in a message into one bubble. A prompt rule ("do not write anything before a tool call") lowered the rate and did not end it.
+- **Fix:** a filter on the stream, `withoutTextBeforeToolCalls` in [`server/src/routes/chat.ts`](../server/src/routes/chat.ts). Text in a step is held back until the step shows whether a tool call follows. If one does, the text is dropped; if none does, it is sent. Text in a step that follows a tool result is the answer and streams as before. No answer in the full bank run after the change had run-on text.
+- **Costs:**
+  - An answer that needs no tool (a decline, a request for a missing detail) now arrives all at once, not word by word, because it cannot be told apart from a preamble until its step ends.
+  - Anything useful in the dropped text is lost. `q023` used to say that fuel cannot be separated within Transport; that was in the sentence before the tool call. The answer still names Transport, not fuel.
+  - Text written before a second or later tool call is not caught, because by then it looks like the answer.
+- **Lesson:** a step is not either text or a tool call; it can be both. Decide what the user should see of each, in code, because the model will produce every combination the API allows. And streaming has a price whenever a decision depends on what comes later: the text has to wait.
+- **Eval case:** for a question that calls a tool, the answer does not begin with "Let me", "I will" or "I'll". Unit tests cover the filter with a mock model that writes text and then calls a tool.
 
 ---
 
