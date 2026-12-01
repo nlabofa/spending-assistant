@@ -56,6 +56,12 @@ So one tool can take:
 | Measure | `sum`, `count`, `max` | "how much", "how many", "largest" |
 | Sort and limit | top N | "biggest", "top three" |
 
+> **Added 1 December 2026, when P1 was planned: a direction filter.** The table above is the answer as first given. One filter was added to it before building: `direction`, either `debit` (the default) or `credit`.
+>
+> Why: every transaction is money out or money in, and the fixture has both (two salary credits). A tool that only ever looks at debits cannot answer "how much was I paid in October?", so the model would decline a question whose answer is in the data. Direction is one more dimension of the same operation (filter, group, compute, sort), so it belongs in this tool as a filter. A separate `get_income` tool would repeat the same code and give the model two overlapping tools to choose between.
+>
+> Why it defaults to `debit`: "spending" must never include a salary or a refund. With the default, the model has to ask for credits on purpose, and the tool result states which direction was counted so the answer can be checked.
+
 The model's job stays small: pick the settings. The loop, the sort and the comparison all run in code, every value is still an enum or a validated field, and one tool answers dozens of question shapes. This is what I'd build at P1 instead of bolting `category?` onto `get_spending` and stopping there.
 
 ### When even that isn't enough

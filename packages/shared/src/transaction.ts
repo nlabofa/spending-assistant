@@ -9,12 +9,12 @@ export const ChannelSchema = z.enum(['card', 'pos', 'transfer', 'ussd', 'web', '
 export type Channel = z.infer<typeof ChannelSchema>;
 
 /** ISO 8601 with the WAT offset, e.g. "2026-10-04T13:22:00+01:00". */
-const WatDateTimeSchema = z.iso
+export const WatDateTimeSchema = z.iso
   .datetime({ offset: true })
   .refine((value) => value.endsWith('+01:00'), { message: 'date must use the WAT offset (+01:00)' });
 
 /** Money is integer kobo (minor units), always positive. ₦1 = 100 kobo. */
-const KoboSchema = z.number().int().positive();
+export const KoboSchema = z.number().int().positive();
 
 export const TransactionSchema = z.strictObject({
   id: z.string().regex(/^txn_\d{3}$/),

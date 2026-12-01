@@ -1,3 +1,9 @@
+export {
+  AccountSchema,
+  RecurringBillSchema,
+  type Account,
+  type RecurringBill,
+} from './account';
 export { CATEGORIES, CATEGORY_LABELS, CategorySchema, type Category } from './categories';
 export {
   ChatRequestSchema,

@@ -25,9 +25,12 @@ It is the tool-design half of the principle this project is built on: code does 
 | Parameter | Values | Covers |
 |---|---|---|
 | Filters | date range, category, merchant, minimum amount (all optional) | "on Bolt", "in October", "over ₦10,000" |
+| Direction | `debit` (the default) or `credit` | "how much did I spend" vs "how much was I paid" |
 | `groupBy` | `category`, `month`, `merchant`, or none | "per category", "per month" |
 | Measure | `sum`, `count`, `max` | "how much", "how many", "largest" |
 | Sort and limit | top N | "biggest", "top three" |
+
+The direction filter was added to the plan on 1 December 2026. The fixture already holds money in (two salary credits), but a spending-only tool can never return it, so "how much was I paid in October?" would be declined although the answer is in the data. One more filter covers it; a separate income tool would repeat the same filter, group and sum. It defaults to `debit`, so a question about spending can never count a salary by accident.
 
 The model picks the settings; the loop, the sort and the comparison run in code. This tool is planned with P1. Until then a prompt rule makes the model decline questions that need totals across categories.
 
@@ -41,6 +44,7 @@ The full reasoning, as questions and answers from the build (who should run the 
 | `server` | Express 5 + TypeScript. `GET /health`, `GET /transactions` and `POST /categorise`, which asks `gpt-4o-mini` for `{ category, merchant, confidence }` as structured output and validates the reply with Zod. `POST /chat` answers a question by letting the model call `get_spending`, which totals the fixtures in code (see [Ask a question](#ask-a-question-m3)). `POST /chat/stream` is the same loop streamed to the app as Server-Sent Events. Without `OPENAI_API_KEY` these return 503 and everything else still works. |
 | `packages/shared` | Zod schemas, TypeScript types and the category list, imported by both the app and the server. |
 | `fixtures/transactions.json` | 32 fake NGN transactions, 1 Oct to 26 Nov 2026. |
+| `fixtures/account.json` | The same fake account's balance, payday rule and recurring bills (added for P1; no tool reads it yet). Must agree with the transactions: see [Editing the fixtures](#editing-the-fixtures). |
 
 ## Architecture
 
@@ -358,6 +362,24 @@ In the app, the AI SDK's `useChat` hook reads those chunks and keeps a list of m
 
 What went wrong while building this, and what changed: [`docs/findings.md`](docs/findings.md).
 
+## Editing the fixtures
+
+`fixtures/transactions.json` and `fixtures/account.json` describe one account, so they have to agree. **The rule: after editing either file, run `pnpm validate:fixtures`.** If the balance is out of step it fails and prints the figure the transactions give.
+
+| If you change… | Then also… | Checked? |
+|---|---|---|
+| Add, remove or re-price a transaction dated after 1 November (the last row with `balanceAfterKobo`) | Update `balanceKobo` in `account.json` | Yes |
+| Add a transaction that becomes the new last row | Update `balanceAsOf` to that row's date, and the balance | Yes |
+| Change `balanceKobo` by hand | Change the transactions that explain it | Yes |
+| Edit an October transaction (before that 1 November row) | Nothing in `account.json`; strictly, the 1 November `balanceAfterKobo` should move too | No: the check replays from that row onwards |
+| Change a DSTV, Netflix, Spotify or MTN row, or the salary's day or amount | Update the matching bill or the payday rule in `account.json` by hand | No |
+
+How the check works: it takes the last transaction that states a balance, replays every later transaction (credits added, debits subtracted), and compares the result with `balanceKobo`.
+
+Why the last row is not checked: bills and payday are declared rules, copied from the transactions by hand. Detecting recurring charges from history is P4's job, so until then a changed subscription leaves `account.json` quietly out of date.
+
+Why two files: a real bank stores the balance as its own fact and does not derive it from a transaction list in the app. The check is there because two files describing one account drift, and a wrong balance would make every "can I afford this?" answer wrong while still looking plausible.
+
 ## Scripts
 
 | Command | What it does |
@@ -368,7 +390,7 @@ What went wrong while building this, and what changed: [`docs/findings.md`](docs
 | `pnpm lint` | ESLint for server, shared and the app |
 | `pnpm test` | Unit tests for the spending tool, the tool loop, the history rules, `POST /chat` and `POST /chat/stream` (scripted mock model, no API key needed) |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
-| `pnpm validate:fixtures` | Check the fixture against the shared Zod schema |
+| `pnpm validate:fixtures` | Check both fixtures against the shared Zod schemas, and that the account balance agrees with the transactions (see [Editing the fixtures](#editing-the-fixtures)) |
 | `pnpm categorise:fixtures` | Categorise every fixture with the model and print predicted vs labelled category and the agreement % (needs `OPENAI_API_KEY`; one model call per fixture) |
 | `pnpm --filter server openai:categorise [txn_id]` | Learning script: the same categorise call made with the raw `openai` package, with comments mapping each part to the AI SDK |
 | `pnpm --filter server openai:tool-call ["question"]` | Learning script: the M3 tool loop written by hand with the raw `openai` package, printing the JSON sent and received at each step (needs `OPENAI_API_KEY`) |
@@ -385,7 +407,7 @@ What went wrong while building this, and what changed: [`docs/findings.md`](docs
 | M2 | First structured-output call: `POST /categorise`, validated with Zod |
 | M3 | A tool call: `get_spending` computed in code, with an allowlist and a step limit, behind `POST /chat` |
 | **M4** | Streaming chat UI on the phone, with tool status (this) |
-| P1 | "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". Adds `get_balance` and `get_upcoming_bills` next to `get_spending` on the same allowlist, with the afford calculation in code. Also replaces the one-category limit with a parameterised spending query (filters, `groupBy`, measure, top N), so questions such as "biggest category" or "top merchant" are answered in code ([why](docs/tool-design.md)). With more tools the step limit goes up, so the last step becomes answer-only: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). In the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
+| P1 | "Can I afford this?": a multi-tool question such as "Can I buy ₦85k shoes before payday?". Adds `get_balance` and `get_upcoming_bills` next to `get_spending` on the same allowlist, with the afford calculation in code. Also replaces the one-category limit with a parameterised spending query (filters, `groupBy`, measure, top N), so questions such as "biggest category" or "top merchant" are answered in code ([why](docs/tool-design.md)). The filters include direction (`debit` by default, or `credit`), so the same tool answers income questions such as "how much was I paid in October?". With more tools the step limit goes up, so the last step becomes answer-only: tools are switched off for it and the model must write the best answer it can from what it has, instead of the run ending with a fallback sentence (Q4 in [`docs/tool-design.md`](docs/tool-design.md)). In the app, the transactions behind a total are shown as rows under the answer, drawn from the tool result and not written by the model. Last in P1: suggested follow-ups as tappable chips. After an answer the assistant offers one to three next questions ("Compare that with November?"), returned as a validated list and not as a sentence in the answer, so the server can drop any the tools cannot answer; tapping one sends it as the next message (Q5 in [`docs/tool-design.md`](docs/tool-design.md)). An extension pulled forward (decided November 2026) so the new tools are written once against the streaming route and the M5 evals cover multi-tool questions from the start |
 | M5 | Eval suite v1: 10 promptfoo cases |
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |

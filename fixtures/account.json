@@ -1,0 +1,43 @@
+{
+  "balanceKobo": 81151600,
+  "balanceAsOf": "2026-11-26T07:00:00+01:00",
+  "payday": {
+    "dayOfMonth": 1,
+    "source": "Brightledger Tech Ltd",
+    "amountKobo": 65000000
+  },
+  "bills": [
+    {
+      "id": "bill_001",
+      "name": "DSTV",
+      "category": "subscriptions",
+      "dayOfMonth": 12,
+      "amountKobo": 2450000,
+      "estimated": false
+    },
+    {
+      "id": "bill_002",
+      "name": "Netflix",
+      "category": "subscriptions",
+      "dayOfMonth": 15,
+      "amountKobo": 1668300,
+      "estimated": true
+    },
+    {
+      "id": "bill_003",
+      "name": "Spotify",
+      "category": "subscriptions",
+      "dayOfMonth": 16,
+      "amountKobo": 1000300,
+      "estimated": true
+    },
+    {
+      "id": "bill_004",
+      "name": "MTN data",
+      "category": "airtime_data",
+      "dayOfMonth": 18,
+      "amountKobo": 500000,
+      "estimated": false
+    }
+  ]
+}
