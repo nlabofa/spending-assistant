@@ -16,19 +16,13 @@ Cases come from `fixtures/transactions.json` (which carries hand-assigned catego
 
 **To read it, open [`questions.md`](questions.md):** the same bank as one table per category, with the question, the expected answer and the status, and the notes underneath. It is generated from the JSON and must not be edited by hand. The JSON stays the single source because a script and M5's eval tool need exact fields; the Markdown is for people.
 
-After editing the JSON, rewrite the readable copy:
-
-```bash
-pnpm questions:md
-```
-
-Check the JSON and print a summary by category. This fails if `questions.md` was not regenerated:
+After editing the JSON, run the check. It validates the JSON, prints a summary by category, and rewrites `questions.md` if the JSON has changed, so the two cannot drift:
 
 ```bash
 pnpm validate:questions
 ```
 
-That command only checks the file's shape. It does not call the model.
+`pnpm questions:md` is the same command under a second name. Neither calls the model.
 
 Each entry has:
 

@@ -11,7 +11,7 @@
     "test": "tsx --test \"src/**/*.test.ts\"",
     "validate:fixtures": "tsx scripts/validate-fixtures.ts",
     "validate:questions": "tsx scripts/validate-questions.ts",
-    "questions:md": "tsx scripts/validate-questions.ts --write",
+    "questions:md": "tsx scripts/validate-questions.ts",
     "categorise:fixtures": "tsx scripts/categorise-fixtures.ts",
     "openai:categorise": "tsx scripts/raw-openai-categorise.ts",
     "openai:tool-call": "tsx scripts/raw-openai-tool-call.ts",

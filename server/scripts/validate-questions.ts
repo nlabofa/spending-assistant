@@ -1,14 +1,18 @@
 /**
  * Checks evals/questions.json and prints a summary of it.
  *
- *   pnpm validate:questions   check the JSON, and that questions.md matches it
- *   pnpm questions:md         check the JSON, then rewrite questions.md from it
+ *   pnpm validate:questions   check the JSON, then bring questions.md up to date
+ *   pnpm questions:md         the same command under a second name
+ *   tsx scripts/validate-questions.ts --check
+ *                             check only; fail if questions.md is out of date
  *
  * Two files, one source. evals/questions.json is what gets edited and what
  * M5's eval tool will read. evals/questions.md is the same bank as tables, for
  * a person to read. The .md is GENERATED here and never edited by hand: two
- * hand-kept copies of 76 questions would disagree within a week. The check
- * fails if the .md is out of date, so a forgotten regeneration is caught.
+ * hand-kept copies of 76 questions would disagree within a week. Every
+ * run of the check rewrites the .md when the JSON has changed, so there is no
+ * second step to forget. `--check` writes nothing and fails on a difference;
+ * it is for an automated run (CI), where a check must not change files.
  *
  * The question bank is edited by hand and will keep growing, so its shape is
  * checked the same way the fixtures are: a Zod schema, plus rules a schema
@@ -25,7 +29,7 @@ import { z } from "zod";
 const READABLE_PATH = fileURLToPath(
   new URL("../../evals/questions.md", import.meta.url),
 );
-const WRITE = process.argv.includes("--write");
+const CHECK_ONLY = process.argv.includes("--check");
 const BANK_PATH = fileURLToPath(
   new URL("../../evals/questions.json", import.meta.url),
 );
@@ -223,14 +227,18 @@ if (!parsed.success) {
     }
   }
 
-  // The readable copy: written with --write, otherwise compared.
+  // The readable copy. Rewritten whenever it differs from the JSON, unless
+  // --check was passed, in which case a difference is a failure.
   if (problems.length === 0) {
     const readable = renderReadable(bank);
-    if (WRITE) {
+    const current = existsSync(READABLE_PATH) ? readFileSync(READABLE_PATH, "utf8") : undefined;
+    if (current === readable) {
+      console.log("questions.md is up to date");
+    } else if (CHECK_ONLY) {
+      problems.push("evals/questions.md is out of date with questions.json; run `pnpm validate:questions`");
+    } else {
       writeFileSync(READABLE_PATH, readable);
-      console.log(`wrote ${READABLE_PATH}`);
-    } else if (!existsSync(READABLE_PATH) || readFileSync(READABLE_PATH, "utf8") !== readable) {
-      problems.push("evals/questions.md is out of date with questions.json; run `pnpm questions:md`");
+      console.log("questions.md rewritten from questions.json");
     }
   }
 
