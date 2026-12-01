@@ -39,6 +39,8 @@ The direction filter was added to the plan on 1 December 2026. The fixture alrea
 
 The same run led to two prompt changes: eight more relative periods ("the last two weeks", "yesterday", "last week") are computed in code and stated as dates, and a rule tells the model to name a result by what it looked up, not by the user's word.
 
+A second pass moved three more things out of prompt rules and into tool results, because each rule was being followed in some answers and not others. The word "approximately" is now part of an estimated bills total as the model sees it. Each bill carries its due date as a phrase measured from today ("in 14 days, on 15 December 2026"). And an affordability result reaches the model with one "what is left" figure instead of three, after the model put the wrong one in a sentence. The pattern is the same each time: a rule asks the model to do something; a tool result that already contains it leaves nothing to skip.
+
 The model picks the settings; the loop, the sort and the comparison run in code. This tool is planned with P1. Until then a prompt rule makes the model decline questions that need totals across categories.
 
 The full reasoning, as questions and answers from the build (who should run the loop, why not a tool per loop, when text-to-SQL would come in, and what handles everything else): [`docs/tool-design.md`](docs/tool-design.md).

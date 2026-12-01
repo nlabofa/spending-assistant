@@ -378,3 +378,82 @@ test('for any other measure the model is not sent the net field at all', async (
   assert.match(sentToModel, /"totalFormatted":"₦18,500.00"/);
   assert.doesNotMatch(sentToModel, /"net"/);
 });
+
+// --- added while clearing the remaining flagged questions ---
+
+test('a bills total that includes estimates reaches the model with "approximately" already on it', async () => {
+  // Two of the four bills are estimates. The word used to be left to a prompt
+  // rule and appeared in some answers only (q049, q054).
+  const { model, requests } = scriptedModel([
+    toolCallReply('get_upcoming_bills', {}),
+    toolCallReply('check_affordability', { amountNaira: 85_000 }),
+    textReply('done'),
+  ]);
+
+  // The file's usual `now` is 29 November, when no bill falls before payday
+  // on the 1st. On 1 December the next payday is 1 January and all four count.
+  const firstOfDecember = new Date('2026-12-01T12:00:00+01:00');
+  const outcome = await answerQuestion({
+    model,
+    transactions,
+    account,
+    question: 'bills, and can I afford shoes?',
+    now: firstOfDecember,
+  });
+
+  const sentToModel = JSON.stringify(requests[2]?.prompt.filter((message) => message.role === 'tool'));
+  assert.match(sentToModel, /"totalFormatted":"approximately ₦56,186.00"/);
+  assert.match(sentToModel, /"billsBeforePaydayFormatted":"approximately ₦56,186.00"/);
+  // Only the total is marked; a figure that is not the bills total is left alone.
+  assert.match(sentToModel, /"balanceFormatted":"₦811,516.00"/);
+  // Code and the app still get the clean amount.
+  assert.equal((outcome.toolCalls[0]?.output as { totalFormatted: string }).totalFormatted, '₦56,186.00');
+});
+
+test('the prompt tells the model to copy the period, keep "approximately", and not take a date from the user', () => {
+  const prompt = buildChatInstructions('2026-12-01', '2026-10-01', '2026-11-26');
+
+  assert.match(prompt, /must contain applied\.period, copied word for word/);
+  assert.match(prompt, /begins with the word "approximately"/);
+  assert.match(prompt, /working from today's actual date, 1 December 2026/);
+  assert.match(prompt, /never start a line with a number, a dash or a bullet/);
+});
+
+test('an affordability result reaches the model with one "what is left" figure, not three', async () => {
+  const firstOfDecember = new Date('2026-12-01T12:00:00+01:00');
+  const sentFor = async (amountNaira: number) => {
+    const { model, requests } = scriptedModel([toolCallReply('check_affordability', { amountNaira }), textReply('done')]);
+    await answerQuestion({ model, transactions, account, question: 'can I afford it?', now: firstOfDecember });
+    return JSON.stringify(requests[1]?.prompt.filter((message) => message.role === 'tool'));
+  };
+
+  // It fits: what is left after the purchase, and no shortfall to misquote.
+  const fits = await sentFor(50_000);
+  assert.match(fits, /"leftAfterPurchaseFormatted":"₦705,330.00"/);
+  assert.doesNotMatch(fits, /shortfallFormatted/);
+  // On a real run "₦755,330.00" (before the purchase) was reported as what was left after it.
+  assert.doesNotMatch(fits, /availableFormatted/);
+  assert.doesNotMatch(fits, /755,330/);
+
+  // It does not fit: the shortfall, and no negative "left" figure.
+  const tooMuch = await sentFor(800_000);
+  assert.match(tooMuch, /"shortfallFormatted":"₦44,670.00"/);
+  assert.doesNotMatch(tooMuch, /leftAfterPurchaseFormatted/);
+  assert.doesNotMatch(tooMuch, /availableFormatted/);
+});
+
+test('only the estimated bills carry "approximately"; an exact bill does not', async () => {
+  const { model, requests } = scriptedModel([toolCallReply('get_upcoming_bills', {}), textReply('done')]);
+  await answerQuestion({
+    model,
+    transactions,
+    account,
+    question: 'bills?',
+    now: new Date('2026-12-01T12:00:00+01:00'),
+  });
+
+  const sentToModel = JSON.stringify(requests[1]?.prompt.filter((message) => message.role === 'tool'));
+  assert.match(sentToModel, /"name":"DSTV"[^}]*"amountFormatted":"₦24,500.00"/);
+  assert.match(sentToModel, /"name":"Netflix"[^}]*"amountFormatted":"approximately ₦16,683.00"/);
+  assert.match(sentToModel, /"dueInWords":"in 14 days, on 15 December 2026"/);
+});

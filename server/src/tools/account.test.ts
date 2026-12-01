@@ -181,3 +181,23 @@ test('the price schema rejects what a model might get wrong', () => {
   assert.equal(parse({ amountNaira: 5_000_000_000 }), false); // over the ceiling
   assert.equal(parse({ amountNaira: 85_000, currency: 'USD' }), false); // unknown key
 });
+
+test('each bill says how far away it is from the real today, in words', () => {
+  // 1 December: payday is 1 January, so all four bills are ahead.
+  const result = getUpcomingBills(loadAccount(), '2026-12-01');
+  assert.deepEqual(
+    result.bills.map((bill) => [bill.name, bill.daysUntilDue, bill.dueInWords]),
+    [
+      ['DSTV', 11, 'in 11 days, on 12 December 2026'],
+      ['Netflix', 14, 'in 14 days, on 15 December 2026'],
+      ['Spotify', 15, 'in 15 days, on 16 December 2026'],
+      ['MTN data', 17, 'in 17 days, on 18 December 2026'],
+    ],
+  );
+
+  // On the due date itself and the day before, the phrase says so.
+  const onTheDay = getUpcomingBills(loadAccount(), '2026-12-12').bills[0];
+  assert.deepEqual([onTheDay?.name, onTheDay?.dueInWords], ['DSTV', 'today, 12 December 2026']);
+  const dayBefore = getUpcomingBills(loadAccount(), '2026-12-11').bills[0];
+  assert.deepEqual([dayBefore?.name, dayBefore?.dueInWords], ['DSTV', 'tomorrow, 12 December 2026']);
+});

@@ -189,6 +189,18 @@ export type QueryTransactionsResult = {
     groupBy: 'category' | 'month' | 'merchant' | null;
     measure: 'sum' | 'count' | 'max' | 'net';
     order: 'desc' | 'asc';
+    /**
+     * The period in words, ready to be copied into the answer:
+     * "18 November 2026 to 1 December 2026", or for no dates
+     * "all the data held, 1 October 2026 to 26 November 2026".
+     *
+     * A prompt rule already asked the model to state the dates it used. On a
+     * real run, asked about "the last two weeks", it called the right dates
+     * and then answered "in the last two weeks, you spent...". Asking it to
+     * turn 2026-11-18 into words and remember to include them is two chances
+     * to skip. A finished phrase to copy is one.
+     */
+    period: string;
   };
   /**
    * The dates the data actually covers, and whether the requested period falls
@@ -290,6 +302,21 @@ function groupOf(
   return { key: merchant.toLowerCase(), label: merchant };
 }
 
+/** "2026-11-18" as "18 November 2026". */
+function humanDate(date: string): string {
+  return `${Number(date.slice(8, 10))} ${MONTH_NAMES[Number(date.slice(5, 7)) - 1] ?? ''} ${date.slice(0, 4)}`;
+}
+
+/** The period that was applied, as a phrase for the answer. See `applied.period`. */
+function periodInWords(from: string | null, to: string | null, dataFrom: string | null, dataTo: string | null): string {
+  if (from !== null && to !== null) return from === to ? humanDate(from) : `${humanDate(from)} to ${humanDate(to)}`;
+  if (from !== null) return `from ${humanDate(from)}`;
+  if (to !== null) return `up to ${humanDate(to)}`;
+  return dataFrom !== null && dataTo !== null
+    ? `all the data held, ${humanDate(dataFrom)} to ${humanDate(dataTo)}`
+    : 'all the data held';
+}
+
 function toRow(transaction: Transaction): Row {
   return {
     id: transaction.id,
@@ -354,6 +381,8 @@ export function queryTransactions(
     (input.from !== null && input.from > dataTo) ||
     (input.to !== null && input.to < dataFrom);
 
+  const period = periodInWords(input.from, input.to, dataFrom, dataTo);
+
   // 2. Group, 3. measure, 4. rank.
   let groups: QueryTransactionsResult['groups'] = [];
   let groupCount = 0;
@@ -411,6 +440,7 @@ export function queryTransactions(
       groupBy: input.groupBy,
       measure: input.measure,
       order,
+      period,
     },
     coverage: { dataFrom, dataTo, periodOutsideData },
     groups,

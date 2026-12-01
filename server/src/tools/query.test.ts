@@ -305,3 +305,16 @@ test('the schema requires order to be stated, and rejects unknown values', () =>
   assert.equal(parse({ ...everything, order: 'smallest' }), false);
   assert.equal(parse({ ...everything, measure: 'average' }), false);
 });
+
+test('the period that was applied comes back in words, ready to copy into the answer', () => {
+  const period = (from: string | null, to: string | null) =>
+    queryTransactions(transactions, { ...everything, from, to }).applied.period;
+
+  // "The last two weeks" on 1 December: the model must say these dates (q041).
+  assert.equal(period('2026-11-18', '2026-12-01'), '18 November 2026 to 1 December 2026');
+  assert.equal(period('2026-11-30', '2026-11-30'), '30 November 2026'); // one day
+  assert.equal(period('2026-11-01', null), 'from 1 November 2026');
+  assert.equal(period(null, '2026-10-31'), 'up to 31 October 2026');
+  // No dates: say so, and say what "all" covers.
+  assert.equal(period(null, null), 'all the data held, 1 October 2026 to 26 November 2026');
+});

@@ -107,11 +107,46 @@ export type GetUpcomingBillsResult = {
     name: string;
     category: Category;
     dueDate: IsoDate;
+    /** Whole days from `today` to the due date. 0 means it is due today. */
+    daysUntilDue: number;
+    /**
+     * When the bill is due, as a phrase to copy: "in 14 days, on 15 December 2026".
+     *
+     * Found on a real run: the user wrote "Today is 15 December" and asked
+     * what was due. The tool used the server's date, but the model, holding
+     * only "2026-12-15" for Netflix, wrote "due today". With the distance from
+     * the real today stated in the result, there is nothing left to work out,
+     * and nothing for a date in the user's message to attach itself to.
+     */
+    dueInWords: string;
     amountKobo: number;
     amountFormatted: string;
     estimated: boolean;
   }[];
 };
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/** "in 14 days, on 15 December 2026"; "today, 1 December 2026"; "tomorrow, 2 December 2026". */
+function dueInWords(dueDate: IsoDate, daysUntilDue: number): string {
+  const date = `${Number(dueDate.slice(8, 10))} ${MONTH_NAMES[Number(dueDate.slice(5, 7)) - 1] ?? ''} ${dueDate.slice(0, 4)}`;
+  if (daysUntilDue === 0) return `today, ${date}`;
+  if (daysUntilDue === 1) return `tomorrow, ${date}`;
+  return `in ${daysUntilDue} days, on ${date}`;
+}
 
 /**
  * The recurring bills due from today up to (not including) the next payday.
@@ -137,6 +172,8 @@ export function getUpcomingBills(account: Account, today: IsoDate): GetUpcomingB
       name: bill.name,
       category: bill.category,
       dueDate,
+      daysUntilDue: daysBetween(today, dueDate),
+      dueInWords: dueInWords(dueDate, daysBetween(today, dueDate)),
       amountKobo: bill.amountKobo,
       amountFormatted: formatNaira(bill.amountKobo),
       estimated: bill.estimated,

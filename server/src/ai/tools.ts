@@ -64,6 +64,69 @@ export function withoutKobo(value: unknown): JSONValue {
 const forModel = ({ output }: { output: unknown }) => ({ type: 'json' as const, value: withoutKobo(output) });
 
 /**
+ * forModel for the two tools whose bills total can contain estimates.
+ *
+ * When a bill amount is an estimate (Netflix and Spotify are charged in
+ * dollars, so the naira figure moves), the total is an estimate too. A prompt
+ * rule said: if includesEstimates is true, say the total is approximate. Across
+ * real runs the word appeared in some answers and not in others, for the same
+ * question.
+ *
+ * So the word is put where the model cannot skip it: inside the text it is
+ * told to quote exactly. "approximately ₦56,186.00" is now the Formatted value
+ * the model sees. The tool's real output is unchanged, so code and the app
+ * still get a clean amount.
+ */
+const BILLS_TOTAL_KEYS = ['totalFormatted', 'billsBeforePaydayFormatted'];
+/** A plain object's fields as [key, value] pairs, or null for anything that is not a plain object. */
+function fieldsOf(value: JSONValue): [string, JSONValue][] | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  // JSON has no undefined, but the SDK's type allows it, so it is filtered out.
+  return Object.entries(value as Record<string, JSONValue | undefined>).filter(
+    (field): field is [string, JSONValue] => field[1] !== undefined,
+  );
+}
+const approximately = (amount: JSONValue): JSONValue => (typeof amount === 'string' ? `approximately ${amount}` : amount);
+
+/** One bill as the model sees it: an estimated amount carries the word, an exact one does not. */
+function billForModel(bill: JSONValue): JSONValue {
+  const fields = fieldsOf(bill);
+  if (fields === null) return bill;
+  if (!fields.some(([key, inner]) => key === 'estimated' && inner === true)) return bill;
+  return Object.fromEntries(fields.map(([key, inner]) => (key === 'amountFormatted' ? [key, approximately(inner)] : [key, inner])));
+}
+
+const billsForModel = ({ output }: { output: unknown }) => {
+  const value = withoutKobo(output);
+  const fields = fieldsOf(value);
+  if (fields === null) return { type: 'json' as const, value };
+  const has = (name: string, wanted: boolean) => fields.some(([key, inner]) => key === name && inner === wanted);
+  const totalIsEstimate = has('includesEstimates', true);
+
+  // check_affordability only. Three figures describe "what is left", and on a
+  // real run the model put the wrong one in the sentence: "leaving you with
+  // ₦755,330.00 after the purchase", which is the amount BEFORE the purchase.
+  // So the model is sent one: what is left when it fits, the shortfall when
+  // it does not. The amount available before the purchase is never sent.
+  const hidden = ['availableFormatted'];
+  if (has('canAfford', true)) hidden.push('shortfallFormatted');
+  if (has('canAfford', false)) hidden.push('leftAfterPurchaseFormatted');
+
+  return {
+    type: 'json' as const,
+    value: Object.fromEntries(
+      fields
+        .filter(([key]) => !hidden.includes(key))
+        .map(([key, inner]): [string, JSONValue] => {
+          if (totalIsEstimate && BILLS_TOTAL_KEYS.includes(key)) return [key, approximately(inner)];
+          if (key === 'bills' && Array.isArray(inner)) return [key, inner.map(billForModel)];
+          return [key, inner];
+        }),
+    ),
+  };
+};
+
+/**
  * query_transactions' own version of forModel: also drops the "largest single
  * transaction" figures unless the question was about the largest (measure max).
  *
@@ -207,14 +270,15 @@ export function createTools({ transactions, account, today }: ToolData) {
     get_upcoming_bills: tool({
       description: [
         "Returns the user's recurring bills due from today until their next payday: each bill with its due date and amount, the exact total (totalFormatted), and the payday date (nextPayday).",
-        'Use it for questions about upcoming bills, subscriptions still to be charged, or when the next payday is.',
+        'Use it for questions about upcoming bills, subscriptions still to be charged, one named bill ("how much is my DSTV?", "when is Netflix due?"), or when the next payday is.',
+        'Each bill has dueInWords, its due date measured from today, ready to quote.',
         'includesEstimates is true when an amount is an estimate. A total of ₦0.00 with billCount 0 means no bills are due before payday.',
       ].join(' '),
       inputSchema: NoArgumentsSchema,
       strict: true,
       // `today` comes from the server, not from the model.
       execute: async () => getUpcomingBills(account, today),
-      toModelOutput: forModel,
+      toModelOutput: billsForModel,
     }),
 
     check_affordability: tool({
@@ -222,13 +286,13 @@ export function createTools({ transactions, account, today }: ToolData) {
         'Works out whether the user can afford a purchase of a given price before their next payday.',
         'Use it for any question like "can I afford X?" or "can I buy X before payday?". Pass the price in naira.',
         'It already includes the balance and the bills due before payday, so do not call get_balance or get_upcoming_bills as well.',
-        'The result has the verdict (canAfford) and every figure behind it: balanceFormatted, billsBeforePaydayFormatted, availableFormatted (balance minus bills), leftAfterPurchaseFormatted, and shortfallFormatted when it does not fit.',
+        'The result has the verdict (canAfford) and the figures behind it: balanceFormatted, billsBeforePaydayFormatted, and then leftAfterPurchaseFormatted (what remains after the bills AND the purchase) when it fits, or shortfallFormatted when it does not.',
         'Never do this subtraction yourself.',
       ].join(' '),
       inputSchema: CheckAffordabilityInputSchema,
       strict: true,
       execute: async (input) => checkAffordability(account, today, input),
-      toModelOutput: forModel,
+      toModelOutput: billsForModel,
     }),
   };
 }

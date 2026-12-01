@@ -126,7 +126,9 @@ function expectedSentence(entry: Question): string {
   }
   if (answerExcludes) parts.push(`Must not say ${quoted(answerExcludes)}`);
   // Only worth a mention when the answer text cannot show it.
-  if (behaviour !== "answer" && tools === undefined) parts.push("No tool call");
+  // A "no data" answer is right with or without a lookup: the prompt states
+  // the data range, so the model may know without calling anything.
+  if ((behaviour === "decline" || behaviour === "ask_for_detail") && tools === undefined) parts.push("No tool call");
 
   return `${parts.join(". ")}.`;
 }

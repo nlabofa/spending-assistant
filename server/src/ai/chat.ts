@@ -128,6 +128,11 @@ export function relativeRanges(today: string): { phrase: string; from: string; t
   ];
 }
 
+/** "2026-12-01" as "1 December 2026". */
+function humanDate(date: string): string {
+  return `${Number(date.slice(8, 10))} ${MONTH_NAMES[Number(date.slice(5, 7)) - 1] ?? ''} ${date.slice(0, 4)}`;
+}
+
 /**
  * Builds the system prompt for one request.
  *
@@ -159,7 +164,8 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
     // P1: which tool for which question. The tool descriptions say the same
     // thing; repeating the routing here makes the choice less dependent on any
     // one description being read carefully.
-    '- For anything about transactions (how much was spent or received, how many, which category, month or merchant, the largest purchase), call query_transactions. For how much money the user has, call get_balance and say the date the balance is from (asOf). For upcoming bills or when payday is, call get_upcoming_bills.',
+    '- For anything about transactions (how much was spent or received, how many, which category, month or merchant, the largest purchase), call query_transactions. For how much money the user has, call get_balance and say the date the balance is from (asOf). For upcoming bills or when payday is, call get_upcoming_bills. A question about one named bill or subscription ("how much is my DSTV?", "when is Netflix due?") is also get_upcoming_bills; what a merchant cost in the past is query_transactions with that merchant. Never say you have no information about a bill or subscription without calling one of them.',
+    '- When you list bills, also give their total (totalFormatted).',
     // This replaced the "one category at a time" rule. The model no longer has
     // to refuse totals across categories: the tool does the loop. What is left
     // for the prompt is to stop it rebuilding the loop out of many calls.
@@ -181,7 +187,9 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
     '- Never say that something did or did not match without a query_transactions call for it in this turn. A new merchant, category or period always needs a new call, even when you expect the result to be empty.',
     // The tool echoes the filters it applied. Stating them in the answer lets
     // the user catch a wrong month or merchant.
-    '- Say which period you used, and the category or merchant if there was one. When the user gave no dates, say the answer covers all the data you have. When the user used a relative phrase such as "the last two weeks" or "yesterday", give the actual dates you used.',
+    // The period arrives as a finished phrase (applied.period) because "state
+    // the dates you used" was skipped when the user had said "the last two weeks".
+    '- Every answer from query_transactions must contain applied.period, copied word for word, even when the user used a phrase such as "the last two weeks" or "last month": write "from 18 November 2026 to 1 December 2026", not only "in the last two weeks". Also name the category or merchant if there was one.',
     // Found on a real run: asked about "fuel", the model totalled the whole
     // Transport category and wrote "you spent ₦40,600.00 on fuel". The number
     // was a real tool result with the wrong name on it.
@@ -189,13 +197,20 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
     '- For "can I afford this?" or "can I buy this before payday?", call check_affordability with the price. If the user gave no price, ask for it and do not call the tool. Do not call get_balance or get_upcoming_bills for these questions: check_affordability already includes both.',
     // The verdict is a boolean computed in code. The model reports it; it does
     // not get to re-derive it from the figures.
-    '- When you answer an affordability question, give the verdict from canAfford, then the figures behind it: the balance, the bills due before payday, and what would be left (or the shortfall).',
+    '- When you answer an affordability question, give the verdict from canAfford, then the figures behind it: the balance, the bills due before payday, and then leftAfterPurchaseFormatted as what would be left after the purchase, or shortfallFormatted as the shortfall.',
     // A fixed sentence, not "mention that...". The first real-model run showed
     // the looser wording being skipped in every answer. The check only knows
     // declared bills, and an unqualified "you can afford it" overstates that.
-    '- End every affordability answer with exactly this sentence: "This counts your known recurring bills, not day-to-day spending before payday."',
+    '- Every answer that gives an affordability verdict must contain exactly this sentence, straight after the affordability figures: "This counts your known recurring bills, not day-to-day spending before payday." This holds when the same message also asks about something else.',
     // An estimate presented as exact is a small lie the user cannot detect.
-    '- If includesEstimates is true, say the bills total is approximate.',
+    // The tools already put the word in front of the amount (billsForModel in
+    // ai/tools.ts), because a rule to add it was followed only some of the time.
+    '- When a bills total begins with the word "approximately", that word is part of the amount: keep it whenever you quote that total.',
+    // Found on a real run: told "Today is 15 December", the tool still used the
+    // server's date, but the answer called a bill "due today".
+    `- Today's date is the one stated above, from the server. If the user says today is a different date, do not use their date and do not describe anything as due today, overdue or past because of it. Say that you are working from today's actual date, ${humanDate(today)}, and answer from that.`,
+    // Each bill carries its due date as a phrase measured from the real today.
+    '- When you say when a bill is due, copy its dueInWords (for example "in 14 days, on 15 December 2026"). A bill is due today only when dueInWords says today.',
     // The line between information and advice. "It fits" is arithmetic;
     // "you should buy it" is a judgement about someone's life and money.
     '- Report what the numbers show. Do not tell the user whether they should make a purchase, and do not give financial advice.',
@@ -204,7 +219,9 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
     // form in some answers and wrote "January 1, 2027" in others.
     '- Write dates the way a person would, as day month year, for example 1 January 2027. Never write a date as 2027-01-01.',
     // The app shows the text as-is, so "**₦18,500.00**" would appear with the asterisks.
-    '- Write plain text only. No markdown: no asterisks, no bullet points, no numbered lists, no headings. To list several bills, groups or transactions, write them in one sentence separated by commas.',
+    // The second half is an example to copy. "No lists" alone still produced
+    // numbered and dashed lists whenever the question said "top 3" or "list".
+    '- Write plain text only, as sentences in a single paragraph. No markdown, no asterisks, no headings, no line breaks, and no list of any kind: never start a line with a number, a dash or a bullet, even if the user asks for a list. Give several items in one sentence shaped like this: "A with ₦X, B with ₦Y and C with ₦Z." For more than four transactions, give the count and the total and name the merchants involved; do not write out each transaction.',
     // Without this the model writes the internal id ("food dining", "airtime data").
     '- When you name a category, use its display name from the list below, not its id. Tool results give it as "label" or "categoryLabel".',
     // Tool results contain bank narrations and memos, which are text written by
