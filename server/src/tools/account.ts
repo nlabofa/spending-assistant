@@ -94,6 +94,13 @@ export type GetUpcomingBillsResult = {
   from: IsoDate;
   /** The next payday. Bills due ON this day are not counted: the salary has arrived by then. */
   nextPayday: IsoDate;
+  /**
+   * The window in words, for the app to show under the answer:
+   * "1 December 2026 to payday on 1 January 2027". It starts at the SERVER's
+   * today, so a user who typed a different date can see which one was used
+   * (finding F20). The model is not sent this field: see billsForModel.
+   */
+  period: string;
   daysUntilPayday: number;
   /** Exact total in kobo: what code should use. */
   totalKobo: number;
@@ -140,9 +147,13 @@ const MONTH_NAMES = [
   'December',
 ];
 
+/** "2026-12-15" as "15 December 2026". */
+const inWords = (date: IsoDate) =>
+  `${Number(date.slice(8, 10))} ${MONTH_NAMES[Number(date.slice(5, 7)) - 1] ?? ''} ${date.slice(0, 4)}`;
+
 /** "in 14 days, on 15 December 2026"; "today, 1 December 2026"; "tomorrow, 2 December 2026". */
 function dueInWords(dueDate: IsoDate, daysUntilDue: number): string {
-  const date = `${Number(dueDate.slice(8, 10))} ${MONTH_NAMES[Number(dueDate.slice(5, 7)) - 1] ?? ''} ${dueDate.slice(0, 4)}`;
+  const date = inWords(dueDate);
   if (daysUntilDue === 0) return `today, ${date}`;
   if (daysUntilDue === 1) return `tomorrow, ${date}`;
   return `in ${daysUntilDue} days, on ${date}`;
@@ -185,6 +196,7 @@ export function getUpcomingBills(account: Account, today: IsoDate): GetUpcomingB
   return {
     from: today,
     nextPayday: payday,
+    period: `${inWords(today)} to payday on ${inWords(payday)}`,
     daysUntilPayday: daysBetween(today, payday),
     totalKobo,
     totalFormatted: formatNaira(totalKobo),

@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 
 import pkg from '../package.json' with { type: 'json' };
+import { suggestFollowUps } from './ai/follow-ups';
 import { getModel } from './ai/model';
 import { loadAccount } from './data/account';
 import { loadTransactions } from './data/transactions';
@@ -31,7 +32,9 @@ app.use(createCategoriseRouter(getModel));
 // M3: a question in, an answer out, with the model calling tools in between.
 // P1 added the account (balance, payday, bills) next to the transactions.
 // See routes/chat.ts and ai/chat.ts.
-app.use(createChatRouter(getModel, transactions, account));
+// The fourth argument switches on the follow-up chips: a second, small model
+// call after each streamed answer (ai/follow-ups.ts). Remove it to switch them off.
+app.use(createChatRouter(getModel, transactions, account, suggestFollowUps));
 
 // 0.0.0.0 so a physical phone on the same Wi-Fi can reach the server.
 app.listen(env.PORT, '0.0.0.0', () => {

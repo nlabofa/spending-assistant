@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ChatRequestSchema,
   ChatStreamRequestSchema,
+  FOLLOW_UPS_PART_TYPE,
   STREAM_ERROR_MESSAGE,
   type Account,
   type ChatResponse,
@@ -21,11 +22,13 @@ import {
   answerQuestion,
   ChatError,
   formatChatStep,
+  lagosDate,
   LAST_STEP_NOTICE,
   MAX_STEPS,
   NO_ANSWER_FALLBACK,
   streamAnswer,
 } from '../ai/chat';
+import type { FollowUpResult, FollowUpSuggester } from '../ai/follow-ups';
 import { toModelHistory } from '../ai/history';
 
 /**
@@ -149,6 +152,137 @@ function withLastStepNotice(stream: ReadableStream<UIMessageChunk>): ReadableStr
 }
 
 /**
+ * Adds the follow-up questions to the end of a streamed answer (P1 batch 5).
+ *
+ * It watches the chunks go by and keeps each tool call's name and arguments,
+ * which is what the second model call needs (ai/follow-ups.ts). If that call
+ * returns questions, they are sent as one extra chunk just before "finish":
+ *
+ *   {"type":"data-follow-ups","data":{"questions":["How much did I save in October 2026?"]}}
+ *
+ * useChat turns that into a part on the message, which the app draws as chips.
+ *
+ * WHEN the second call starts matters. The first version started it at
+ * "finish", once the whole answer existed, and passed it the answer. Measured
+ * over the question bank it took about 2.2 seconds, and the request stays
+ * open until it returns, so Send was blocked for 2.2 seconds after every
+ * answer. But the call does not need the answer: the question and the lookups
+ * say what the turn was about. So it now starts the moment a tool result
+ * comes back, and runs while the model writes the answer from that result.
+ * At "finish" the stream waits only for whatever is left of the call. Both
+ * times are logged.
+ *
+ * The cost of starting early: if the model's next step is another round of
+ * lookups, the call was started on incomplete information. It is abandoned
+ * and a new one starts after the next result. Abandoned calls are still paid
+ * for, so they are counted and logged.
+ *
+ * `transform` may be async: the stream waits for it. That is how "finish" is
+ * held back until the chips are ready.
+ *
+ * No suggestions are sent when there is nothing sound to build on: the run
+ * failed, wrote no answer, made no successful lookup (a decline, or a request
+ * for a missing detail), or ended on the answer-only last step.
+ *
+ * A failure here must never cost the user their answer, so every error from
+ * `suggest` is caught and reported through `onDone`; the stream finishes as usual.
+ */
+type FollowUpOutcome = {
+  result: FollowUpResult | null;
+  /** How long the second call took, and how long "finish" was held back for it. */
+  callMs: number;
+  waitedMs: number;
+  /** Calls started and then dropped because another lookup followed. */
+  abandoned: number;
+  skipped: string | null;
+};
+
+function withFollowUps(
+  stream: ReadableStream<UIMessageChunk>,
+  suggest: (turn: { toolCalls: { toolName: string; input: unknown }[] }) => Promise<FollowUpResult>,
+  onDone: (outcome: FollowUpOutcome) => void,
+): ReadableStream<UIMessageChunk> {
+  let stepsStarted = 0;
+  let toolOutputs = 0;
+  let sawText = false;
+  let sawError = false;
+  const toolCalls: { toolName: string; input: unknown }[] = [];
+  // The second call, once started. It resolves to null on any failure, so
+  // nothing here can reject while nobody is awaiting it.
+  let pending: Promise<{ result: FollowUpResult | null; callMs: number }> | null = null;
+  let abandoned = 0;
+
+  const start = () => {
+    const startedAt = Date.now();
+    pending = suggest({ toolCalls: [...toolCalls] }).then(
+      (result) => ({ result, callMs: Date.now() - startedAt }),
+      // Timeout, provider failure or a reply that did not fit the schema.
+      () => ({ result: null, callMs: Date.now() - startedAt }),
+    );
+  };
+
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      async transform(chunk, controller) {
+        if (chunk.type === 'start-step') stepsStarted += 1;
+        if (chunk.type === 'tool-output-available') {
+          toolOutputs += 1;
+          // A result is in: the next step is most likely the answer. Not when
+          // that next step is the last allowed one, whose answer gets no chips.
+          if (pending === null && stepsStarted + 1 < MAX_STEPS) start();
+        }
+        if (chunk.type === 'error') sawError = true;
+        if (chunk.type === 'tool-input-available') {
+          toolCalls.push({ toolName: chunk.toolName, input: chunk.input });
+          // Another lookup, in a later step than the one a call was started
+          // after: what was started is out of date. Drop it; the next result
+          // starts a new one. (Two tools called in the SAME step do not get
+          // here with a call pending: both calls arrive before either result.)
+          if (pending !== null) abandoned += 1;
+          pending = null;
+        }
+        if (chunk.type === 'text-delta' && chunk.delta.trim() !== '') sawText = true;
+
+        if (chunk.type === 'finish') {
+          const skipped = sawError
+            ? 'the run failed'
+            : !sawText
+              ? 'no answer'
+              : toolOutputs === 0
+                ? 'no lookup was made'
+                : stepsStarted >= MAX_STEPS
+                  ? 'the answer came from the last step'
+                  : null;
+          if (skipped !== null || pending === null) {
+            onDone({
+              result: null,
+              callMs: 0,
+              waitedMs: 0,
+              abandoned: abandoned + (pending === null ? 0 : 1),
+              skipped: skipped ?? 'no lookup was made',
+            });
+          } else {
+            const waitStartedAt = Date.now();
+            const { result, callMs } = await pending;
+            if (result !== null && result.questions.length > 0) {
+              controller.enqueue({ type: FOLLOW_UPS_PART_TYPE, data: { questions: result.questions } });
+            }
+            onDone({
+              result,
+              callMs,
+              waitedMs: Date.now() - waitStartedAt,
+              abandoned,
+              skipped: result === null ? 'the suggestions call failed' : null,
+            });
+          }
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+}
+
+/**
  * Guarantees a streamed reply contains some text.
  *
  * A run can end with nothing written: the step limit was reached, or a reply
@@ -211,11 +345,18 @@ function withFallbackText(stream: ReadableStream<UIMessageChunk>): ReadableStrea
  *
  * `getModel`, `transactions` and `account` are passed in so tests can mount this router
  * with a mock model and their own rows.
+ *
+ * `suggestFollowUps` is the second model call that proposes follow-up chips
+ * for a streamed answer. It is passed in, and off (null) unless the caller
+ * supplies it: the server's index.ts does, and a test only does when it is
+ * testing the chips. A second model call is a cost, so it is switched on in
+ * one visible place.
  */
 export function createChatRouter(
   getModel: () => LanguageModel | null,
   transactions: readonly Transaction[],
   account: Account,
+  suggestFollowUps: FollowUpSuggester | null = null,
 ): Router {
   const router = Router();
 
@@ -370,25 +511,57 @@ export function createChatRouter(
     // 3. Translate and send. Two layers, both from the AI SDK:
     //    toUIMessageStream            model events → the typed chunks above
     //    pipeUIMessageStreamToResponse  chunks → `data: ...` lines on an Express response
+    const answered = withLastStepNotice(
+      withoutTextBeforeToolCalls(
+        toUIMessageStream({
+          stream: result.stream,
+          // What the phone is told when the stream fails. Never the raw error:
+          // provider errors can echo the request, including the system prompt.
+          onError: (error) => (ToolChoiceViolationError.isInstance(error) ? TOOLS_OFF_VIOLATION : STREAM_ERROR_MESSAGE),
+        }),
+      ),
+    );
+
+    // The follow-up chips: a second model call once the answer is complete.
+    const withChips =
+      suggestFollowUps === null
+        ? answered
+        : withFollowUps(
+            answered,
+            ({ toolCalls }) =>
+              suggestFollowUps({
+                model,
+                transactions,
+                account,
+                today: lagosDate(new Date()),
+                question: history.question,
+                toolCalls,
+                // Every user message in the history, so a chip never repeats one.
+                asked: history.messages.flatMap((message) =>
+                  message.role === 'user' && typeof message.content === 'string' ? [message.content] : [],
+                ),
+              }),
+            ({ result: followUps, callMs, waitedMs, abandoned, skipped }) =>
+              // Logged apart from the answer's own "done" line, so the cost of
+              // the second call can be read (and added up) on its own.
+              log(
+                (followUps === null
+                  ? `follow-ups: none (${skipped})`
+                  : `follow-ups: kept ${followUps.questions.length} of ${followUps.proposed} proposed, ` +
+                      `${followUps.usage.inputTokens ?? '?'} in / ${followUps.usage.outputTokens ?? '?'} out tokens, ` +
+                      `call ${callMs} ms, held the stream ${waitedMs} ms`) +
+                  (abandoned > 0 ? `, ${abandoned} earlier call(s) abandoned` : ''),
+              ),
+          );
+
     void pipeUIMessageStreamToResponse({
       response: res,
-      // Three small filters, innermost first. Order matters:
+      // Four small filters, innermost first. Order matters:
       //   1. preamble text is removed, so it never counts as an answer;
       //   2. an answer from the last step gets its "may be incomplete" notice;
-      //   3. a run with no answer at all gets the fallback sentence (and no notice).
-      stream: withFallbackText(
-        withLastStepNotice(
-          withoutTextBeforeToolCalls(
-            toUIMessageStream({
-              stream: result.stream,
-              // What the phone is told when the stream fails. Never the raw error:
-              // provider errors can echo the request, including the system prompt.
-              onError: (error) =>
-                ToolChoiceViolationError.isInstance(error) ? TOOLS_OFF_VIOLATION : STREAM_ERROR_MESSAGE,
-            }),
-          ),
-        ),
-      ),
+      //   3. a finished answer that used a lookup gets its follow-up chips;
+      //   4. a run with no answer at all gets the fallback sentence (and no notice or chips).
+      stream: withFallbackText(withChips),
     });
   });
 

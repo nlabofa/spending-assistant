@@ -108,7 +108,11 @@ const billsForModel = ({ output }: { output: unknown }) => {
   // ₦755,330.00 after the purchase", which is the amount BEFORE the purchase.
   // So the model is sent one: what is left when it fits, the shortfall when
   // it does not. The amount available before the purchase is never sent.
-  const hidden = ['availableFormatted'];
+  // `period` (get_upcoming_bills) is a line for the app to show, added in P1
+  // batch 5. It is kept from the model so that what the model reads is exactly
+  // what it read before: adding a field to a result can change other answers
+  // (finding F21), and this one is not for the model.
+  const hidden = ['availableFormatted', 'period'];
   if (has('canAfford', true)) hidden.push('shortfallFormatted');
   if (has('canAfford', false)) hidden.push('leftAfterPurchaseFormatted');
 

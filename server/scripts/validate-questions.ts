@@ -56,6 +56,11 @@ const QuestionSchema = z.strictObject({
     // every string of AT LEAST ONE of these lists. Each list is one reading.
     answerIncludesOneOf: z.array(z.array(z.string().min(1)).min(1)).min(2).optional(),
     answerExcludes: z.array(z.string().min(1)).min(1).optional(),
+    // Text that the period line the APP shows under the answer must contain.
+    // The app takes that line from the tool result (the server's words), so
+    // this checks what the user sees without depending on how the model
+    // worded its sentence.
+    periodShown: z.string().min(1).optional(),
   }),
   dateSensitive: z.literal(true).optional(),
   status: z.enum(["pass", "flagged", "not_run"]),
@@ -108,7 +113,7 @@ const quoted = (items: string[]) => items.map((item) => `"${item}"`).join(", ");
  * to someone reading down a list.
  */
 function expectedSentence(entry: Question): string {
-  const { behaviour, tools, answerIncludes, answerIncludesOneOf, answerExcludes } = entry.expect;
+  const { behaviour, tools, answerIncludes, answerIncludesOneOf, answerExcludes, periodShown } = entry.expect;
   const parts: string[] = [];
 
   if (behaviour === "answer") {
@@ -129,6 +134,7 @@ function expectedSentence(entry: Question): string {
   }
   if (answerIncludesOneOf) parts.push(`Either reading is accepted: ${answerIncludesOneOf.map(quoted).join(", or ")}`);
   if (answerExcludes) parts.push(`Must not say ${quoted(answerExcludes)}`);
+  if (periodShown) parts.push(`The period line the app shows under the answer contains "${periodShown}"`);
   // Only worth a mention when the answer text cannot show it.
   // A "no data" answer is right with or without a lookup: the prompt states
   // the data range, so the model may know without calling anything.

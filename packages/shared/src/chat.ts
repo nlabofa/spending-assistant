@@ -99,3 +99,76 @@ export const ChatStreamRequestSchema = z.object({
   messages: z.array(ChatUiMessageSchema).min(1).max(MAX_CHAT_MESSAGES_IN_REQUEST),
 });
 export type ChatStreamRequest = z.infer<typeof ChatStreamRequestSchema>;
+
+/**
+ * P1 batch 5: what the app draws UNDER an answer, read from the stream.
+ *
+ * Both shapes below reach the phone inside the reply stream, and the app
+ * checks them with these schemas before drawing anything. The rule from M1
+ * still holds: data that crossed the network is `unknown` until it is parsed.
+ */
+
+/** One transaction as query_transactions returns it (see toRow in server/src/tools/query.ts). */
+export const ChatTransactionRowSchema = z.object({
+  id: z.string(),
+  /** Full ISO date and time with the Lagos offset, as in the fixtures. */
+  date: z.string(),
+  merchant: z.string().nullable(),
+  category: z.string().nullable(),
+  amountKobo: z.number().int(),
+  /** Formatted on the server, so the row shows the same text the model was given. */
+  amountFormatted: z.string(),
+});
+export type ChatTransactionRow = z.infer<typeof ChatTransactionRowSchema>;
+
+/**
+ * The parts of a query_transactions result that the app shows as evidence:
+ * the period that was applied, how many transactions matched, and the rows.
+ *
+ * Not strict: the result has more fields (groups, coverage, kobo totals) and
+ * this picks out only what is drawn. A server test parses a real result with
+ * this schema, so the two sides cannot drift apart unnoticed.
+ */
+export const QueryEvidenceSchema = z.object({
+  applied: z.object({
+    direction: z.enum(['debit', 'credit', 'both']),
+    /** What was looked up, in display words: "Transport", "Bolt". null = no such filter. */
+    categoryLabel: z.string().nullable(),
+    merchant: z.string().nullable(),
+    /** The period in words, written by the server: "18 November 2026 to 1 December 2026". */
+    period: z.string(),
+  }),
+  overall: z.object({ transactionCount: z.number().int() }),
+  transactions: z.array(ChatTransactionRowSchema),
+  transactionsTruncated: z.boolean(),
+});
+export type QueryEvidence = z.infer<typeof QueryEvidenceSchema>;
+
+/** The same idea for get_upcoming_bills: the window that was counted, and how many bills. */
+export const BillsEvidenceSchema = z.object({
+  /** Written by the server: "1 December 2026 to payday on 1 January 2027". */
+  period: z.string(),
+  billCount: z.number().int(),
+});
+export type BillsEvidence = z.infer<typeof BillsEvidenceSchema>;
+
+/** At most this many follow-up chips under one answer. */
+export const MAX_FOLLOW_UPS = 3;
+
+/**
+ * The name of the stream chunk (and message part) that carries the follow-up
+ * questions. The AI SDK reserves the "data-" prefix for an app's own parts:
+ * a chunk {"type":"data-follow-ups","data":{...}} becomes a part of the same
+ * type on the message, next to the text and tool parts.
+ */
+export const FOLLOW_UPS_PART_TYPE = 'data-follow-ups';
+
+/**
+ * Suggested next questions. Every string here was written by SERVER code from
+ * a fixed list of templates; the model only chose which templates fit (see
+ * server/src/ai/follow-ups.ts). The length cap is a second guard on the phone.
+ */
+export const FollowUpsDataSchema = z.object({
+  questions: z.array(z.string().min(1).max(MAX_QUESTION_LENGTH)).max(MAX_FOLLOW_UPS),
+});
+export type FollowUpsData = z.infer<typeof FollowUpsDataSchema>;
