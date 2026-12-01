@@ -4,6 +4,7 @@ import {
   ChatRequestSchema,
   ChatStreamRequestSchema,
   STREAM_ERROR_MESSAGE,
+  type Account,
   type ChatResponse,
   type Transaction,
 } from '@spending-assistant/shared';
@@ -72,12 +73,13 @@ function withFallbackText(stream: ReadableStream<UIMessageChunk>): ReadableStrea
  *
  * Not streaming: the whole answer is returned in one JSON body. Streaming is M4.
  *
- * `getModel` and `transactions` are passed in so tests can mount this router
+ * `getModel`, `transactions` and `account` are passed in so tests can mount this router
  * with a mock model and their own rows.
  */
 export function createChatRouter(
   getModel: () => LanguageModel | null,
   transactions: readonly Transaction[],
+  account: Account,
 ): Router {
   const router = Router();
 
@@ -122,6 +124,7 @@ export function createChatRouter(
       const outcome = await answerQuestion({
         model,
         transactions,
+        account,
         question: parsed.data.question,
         onStep: (step) => formatChatStep(step).forEach(log),
       });
@@ -209,6 +212,7 @@ export function createChatRouter(
     const result = streamAnswer({
       model,
       transactions,
+      account,
       messages: history.messages,
       onStep: (step) => formatChatStep(step).forEach(log),
       onEnd: (summary) => {

@@ -1,13 +1,16 @@
 /**
- * get_balance and get_upcoming_bills, as plain code. No AI in this file.
+ * get_balance, get_upcoming_bills and check_affordability, as plain code. No AI
+ * in this file.
  *
- * Same split as tools/spending.ts: these are ordinary, testable functions. In
- * batch 2 they are described to the model as tools, and the model's only job
- * is to decide when to ask for them. Neither takes arguments from the model:
- * the account comes from our data and "today" from the server's clock, so
- * there is nothing here a model (or a planted instruction) can steer.
+ * Same split as tools/spending.ts: these are ordinary, testable functions.
+ * ai/tools.ts describes them to the model as tools, and the model's only job is
+ * to decide when to ask for them. The first two take no arguments from the
+ * model: the account comes from our data and "today" from the server's clock,
+ * so there is nothing in them a model (or a planted instruction) can steer.
+ * check_affordability takes exactly one: the price.
  */
 import { formatNaira, type Account, type Category } from '@spending-assistant/shared';
+import { z } from 'zod';
 
 /** A calendar date as "YYYY-MM-DD", e.g. "2026-12-01". Nigerian local date. */
 type IsoDate = string;
@@ -151,5 +154,123 @@ export function getUpcomingBills(account: Account, today: IsoDate): GetUpcomingB
     billCount: bills.length,
     includesEstimates: bills.some((bill) => bill.estimated),
     bills,
+  };
+}
+
+/**
+ * The one argument of check_affordability: the price.
+ *
+ * This is the model's whole contribution to the calculation: reading "₦85k",
+ * "85,000 naira" or "eighty-five thousand" out of a sentence and writing
+ * 85000. That is reading messy text, which models are good at. Everything
+ * after it is subtraction, which they are not, so it happens in code.
+ *
+ * Naira, not kobo, because that is the unit in the user's sentence: asking the
+ * model to multiply by 100 would be asking it to do arithmetic.
+ */
+export const CheckAffordabilityInputSchema = z.strictObject({
+  amountNaira: z
+    .number()
+    .positive()
+    // A ceiling so a mistyped or invented number cannot overflow integer kobo.
+    .max(1_000_000_000)
+    .describe('The price of the purchase in naira, as a plain number. "₦85k" is 85000. No currency sign or commas.'),
+});
+export type CheckAffordabilityInput = z.infer<typeof CheckAffordabilityInputSchema>;
+
+export type CheckAffordabilityResult = {
+  /** The price as our code understood it. Shown back so a misread "85k" is visible. */
+  amountKobo: number;
+  amountFormatted: string;
+
+  balanceKobo: number;
+  balanceFormatted: string;
+  balanceAsOf: IsoDate;
+
+  nextPayday: IsoDate;
+  daysUntilPayday: number;
+
+  /** Recurring bills due before payday, from getUpcomingBills(). */
+  billsBeforePaydayKobo: number;
+  billsBeforePaydayFormatted: string;
+  billCount: number;
+  includesEstimates: boolean;
+  bills: GetUpcomingBillsResult['bills'];
+
+  /** balance − bills: what is free before the purchase. */
+  availableKobo: number;
+  availableFormatted: string;
+
+  /** balance − bills − price. Negative when the purchase does not fit. */
+  leftAfterPurchaseKobo: number;
+  leftAfterPurchaseFormatted: string;
+
+  /**
+   * The verdict, decided here and not by the model: true when the price fits
+   * in what is left after the known bills. A boolean cannot be mis-subtracted.
+   */
+  canAfford: boolean;
+  /** How much is missing when canAfford is false; 0 otherwise. */
+  shortfallKobo: number;
+  shortfallFormatted: string;
+};
+
+/**
+ * "Can I afford this before payday?", as arithmetic.
+ *
+ *   available          = balance − bills due before the next payday
+ *   left after buying  = available − price
+ *   can afford         = left after buying is not negative
+ *
+ * It reuses getBalance() and getUpcomingBills() so the three tools can never
+ * disagree about the balance or which bills count.
+ *
+ * What it does NOT count: day-to-day spending between now and payday (food,
+ * transport). Only declared recurring bills are known in advance. The prompt
+ * tells the model to say so, because "you can afford it" without that caveat
+ * would overstate what was checked.
+ */
+export function checkAffordability(
+  account: Account,
+  today: IsoDate,
+  input: CheckAffordabilityInput,
+): CheckAffordabilityResult {
+  const balance = getBalance(account);
+  const upcoming = getUpcomingBills(account, today);
+
+  // The only place naira becomes kobo. Math.round because 19.99 * 100 is
+  // 1998.9999999999998 in floating point; after this line everything is integers.
+  const amountKobo = Math.round(input.amountNaira * 100);
+
+  const availableKobo = balance.balanceKobo - upcoming.totalKobo;
+  const leftAfterPurchaseKobo = availableKobo - amountKobo;
+  const shortfallKobo = leftAfterPurchaseKobo < 0 ? -leftAfterPurchaseKobo : 0;
+
+  return {
+    amountKobo,
+    amountFormatted: formatNaira(amountKobo),
+
+    balanceKobo: balance.balanceKobo,
+    balanceFormatted: balance.balanceFormatted,
+    balanceAsOf: balance.asOf,
+
+    nextPayday: upcoming.nextPayday,
+    daysUntilPayday: upcoming.daysUntilPayday,
+
+    billsBeforePaydayKobo: upcoming.totalKobo,
+    billsBeforePaydayFormatted: upcoming.totalFormatted,
+    billCount: upcoming.billCount,
+    includesEstimates: upcoming.includesEstimates,
+    bills: upcoming.bills,
+
+    availableKobo,
+    availableFormatted: formatNaira(availableKobo),
+
+    leftAfterPurchaseKobo,
+    leftAfterPurchaseFormatted: formatNaira(leftAfterPurchaseKobo),
+
+    canAfford: leftAfterPurchaseKobo >= 0,
+    shortfallKobo,
+    shortfallFormatted: formatNaira(shortfallKobo),
   };
 }

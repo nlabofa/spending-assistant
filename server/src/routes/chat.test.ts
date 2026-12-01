@@ -16,16 +16,18 @@ import express from 'express';
 
 import { NO_ANSWER_FALLBACK } from '../ai/chat';
 import { cutOffReply, scriptedModel, textReply, toolCallReply } from '../ai/mock-model';
+import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
 import { createChatRouter } from './chat';
 
 const transactions = loadTransactions();
+const account = loadAccount();
 
 /** Mounts the router, sends one POST, and shuts the server down again. */
 async function post(path: string, model: LanguageModel | null, body: unknown) {
   const app = express();
   app.use(express.json());
-  app.use(createChatRouter(() => model, transactions));
+  app.use(createChatRouter(() => model, transactions, account));
 
   const server = app.listen(0);
   try {

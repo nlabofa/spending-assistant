@@ -38,6 +38,12 @@ export function formatMonthHeading(iso: string): string {
   return `${month} ${year}`;
 }
 
+/** "2026-12-01" -> "1 Dec 2026". For single dates in chat status lines. */
+export function formatShortDate(iso: string): string {
+  const { day, month, year } = parts(iso);
+  return `${day} ${month.slice(0, 3)} ${year}`;
+}
+
 /**
  * A date range from the chat tool, for a status line.
  * ("2026-10-01", "2026-10-31") -> "1–31 Oct 2026"

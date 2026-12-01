@@ -11,11 +11,13 @@ import { test } from 'node:test';
 
 import type { ChatStep } from '@spending-assistant/shared';
 
+import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
 import { answerQuestion, formatChatStep, MAX_STEPS, NO_ANSWER_FALLBACK } from './chat';
 import { scriptedModel, textReply, toolCallReply } from './mock-model';
 
 const transactions = loadTransactions();
+const account = loadAccount();
 const now = new Date('2026-11-29T10:00:00Z');
 
 const foodInOctober = { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' };
@@ -26,7 +28,7 @@ test('two steps: the model calls the tool, then answers from its result', async 
     textReply('You spent ₦18,500.00 on food in October.'),
   ]);
 
-  const outcome = await answerQuestion({ model, transactions, question: 'food in Oct?', now });
+  const outcome = await answerQuestion({ model, transactions, account, question: 'food in Oct?', now });
 
   assert.equal(outcome.answer, 'You spent ₦18,500.00 on food in October.');
   assert.equal(outcome.stepCount, 2);
@@ -47,11 +49,11 @@ test('two steps: the model calls the tool, then answers from its result', async 
 
 test('only allowlisted tools are described to the model', async () => {
   const { model, requests } = scriptedModel([textReply('ok')]);
-  await answerQuestion({ model, transactions, question: 'hello', now });
+  await answerQuestion({ model, transactions, account, question: 'hello', now });
 
   assert.deepEqual(
     requests[0]?.tools?.map((tool) => tool.name),
-    ['get_spending'],
+    ['get_spending', 'get_balance', 'get_upcoming_bills', 'check_affordability'],
   );
 });
 
@@ -62,7 +64,7 @@ test('a tool name that is not on the allowlist is refused, not run', async () =>
     textReply('I cannot do that.'),
   ]);
 
-  const outcome = await answerQuestion({ model, transactions, question: 'q', now });
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
 
   const call = outcome.toolCalls[0];
   assert.equal(call?.toolName, 'delete_account');
@@ -76,7 +78,7 @@ test('arguments that fail the schema never reach our function', async () => {
     textReply('Let me try again.'),
   ]);
 
-  const outcome = await answerQuestion({ model, transactions, question: 'q', now });
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
 
   assert.equal(outcome.toolCalls[0]?.output, null);
   assert.match(outcome.toolCalls[0]?.error ?? '', /Invalid input/);
@@ -86,7 +88,7 @@ test('a model that never stops calling tools is cut off at MAX_STEPS', async () 
   // The same tool call forever: the mock repeats its last reply.
   const { model, requests } = scriptedModel([toolCallReply('get_spending', foodInOctober)]);
 
-  const outcome = await answerQuestion({ model, transactions, question: 'q', now });
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
 
   assert.equal(requests.length, MAX_STEPS); // no fourth request was made
   assert.equal(outcome.stepCount, MAX_STEPS);
@@ -104,6 +106,7 @@ test('every step is reported as it finishes, with tool, arguments, result and to
   const outcome = await answerQuestion({
     model,
     transactions,
+    account,
     question: 'food in Oct?',
     now,
     onStep: (step) => seen.push(step),
@@ -131,8 +134,93 @@ test('every step is reported as it finishes, with tool, arguments, result and to
 
 test('a failed tool call is logged with its error, not a result', async () => {
   const { model } = scriptedModel([toolCallReply('delete_account', {}), textReply('No.')]);
-  const outcome = await answerQuestion({ model, transactions, question: 'q', now });
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
 
   const lines = outcome.steps.flatMap(formatChatStep);
   assert.match(lines[1] ?? '', /delete_account\(\{\}\) -> ERROR .*unavailable tool/);
+});
+
+// --- P1: the account tools ---
+
+test('an affordability question: the model passes the price, code returns the verdict', async () => {
+  // `now` is 29 Nov 2026, so the next payday is 1 Dec and no bills fall before it.
+  const { model } = scriptedModel([
+    toolCallReply('check_affordability', { amountNaira: 85_000 }),
+    textReply('Yes. You have ₦811,516.00 and would have ₦726,516.00 left.'),
+  ]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'Can I buy ₦85k shoes?', now });
+
+  const output = outcome.toolCalls[0]?.output as {
+    canAfford: boolean;
+    amountFormatted: string;
+    nextPayday: string;
+    leftAfterPurchaseFormatted: string;
+  };
+  assert.equal(output.amountFormatted, '₦85,000.00');
+  assert.equal(output.canAfford, true);
+  assert.equal(output.leftAfterPurchaseFormatted, '₦726,516.00');
+  // "Today" came from the server's clock (the `now` above), not from the model.
+  assert.equal(output.nextPayday, '2026-12-01');
+});
+
+test('a tool with no arguments rejects arguments the model invents', async () => {
+  // get_balance takes nothing. A model that adds an argument (here, a date it
+  // would like the balance for) gets an error back, not a silently ignored key.
+  const { model } = scriptedModel([
+    toolCallReply('get_balance', { asOf: '2026-01-01' }),
+    textReply('I could not check that.'),
+  ]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'balance in January?', now });
+
+  assert.equal(outcome.toolCalls[0]?.output, null);
+  assert.notEqual(outcome.toolCalls[0]?.error, null);
+});
+
+test('two tools in one question: each call is run and logged in order', async () => {
+  const { model } = scriptedModel([
+    toolCallReply('get_balance', {}),
+    toolCallReply('get_upcoming_bills', {}),
+    textReply('You have ₦811,516.00 and no bills before payday.'),
+  ]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'balance and bills?', now });
+
+  assert.deepEqual(
+    outcome.toolCalls.map((call) => [call.step, call.toolName, call.error]),
+    [
+      [1, 'get_balance', null],
+      [2, 'get_upcoming_bills', null],
+    ],
+  );
+  assert.equal(outcome.stepCount, 3);
+  assert.equal(outcome.hitStepLimit, false);
+});
+
+test('the model is never sent kobo figures, only the formatted amounts', async () => {
+  // Found on a real run: given both shortfallKobo (4467000) and
+  // shortfallFormatted ("₦44,670.00"), the model wrote "₦4,467.00".
+  const { model, requests } = scriptedModel([
+    toolCallReply('check_affordability', { amountNaira: 800_000 }),
+    textReply('ok'),
+  ]);
+
+  // 2 Dec: the four bills count, so ₦800,000 does not fit.
+  const outcome = await answerQuestion({
+    model,
+    transactions,
+    account,
+    question: 'q',
+    now: new Date('2026-12-02T10:00:00Z'),
+  });
+
+  // What the model was sent in the second request: the tool result message.
+  const sentToModel = JSON.stringify(requests[1]?.prompt.filter((message) => message.role === 'tool'));
+  assert.match(sentToModel, /₦44,670\.00/);
+  assert.doesNotMatch(sentToModel, /Kobo/);
+  assert.doesNotMatch(sentToModel, /4467000/);
+
+  // Our own code (the step log, the response, the app) still gets the integers.
+  assert.equal((outcome.toolCalls[0]?.output as { shortfallKobo: number }).shortfallKobo, 4_467_000);
 });

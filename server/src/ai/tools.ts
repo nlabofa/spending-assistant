@@ -10,19 +10,79 @@
  * Nothing here calls the model. This file only describes the tool; the loop that
  * sends it to the model and feeds results back is ai/chat.ts.
  */
-import type { Transaction } from '@spending-assistant/shared';
-import { tool } from 'ai';
+import type { Account, Transaction } from '@spending-assistant/shared';
+import { type JSONValue, tool } from 'ai';
+import { z } from 'zod';
 
+import {
+  checkAffordability,
+  CheckAffordabilityInputSchema,
+  getBalance,
+  getUpcomingBills,
+} from '../tools/account';
 import { GetSpendingInputSchema, getSpending } from '../tools/spending';
 
 /**
- * Builds the tool set over a given list of transactions.
+ * The input schema of a tool that takes no arguments.
+ *
+ * A tool must still have a schema: it is how the model is told "send an empty
+ * object". Strict, so a model that invents an argument (say, an account number
+ * or a date) gets an error back instead of having it silently ignored.
+ */
+const NoArgumentsSchema = z.strictObject({});
+
+/**
+ * A copy of a tool result with every field ending in "Kobo" removed, at any depth.
+ *
+ * Our functions return each amount twice: `shortfallKobo: 4467000` for code and
+ * `shortfallFormatted: "₦44,670.00"` for people. The prompt tells the model to
+ * quote the Formatted one. On a real run it did not: it read the kobo integer
+ * and wrote "₦4,467.00", a tenth of the true figure, in a confident sentence.
+ *
+ * A prompt rule asks the model to ignore something it can see. This removes the
+ * thing instead, so the wrong number is not there to be read. The kobo fields
+ * are still in the tool's real output, which the step log and the app receive.
+ */
+export function withoutKobo(value: unknown): JSONValue {
+  if (Array.isArray(value)) return value.map(withoutKobo);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => !key.endsWith('Kobo'))
+        .map(([key, inner]) => [key, withoutKobo(inner)]),
+    );
+  }
+  return value as JSONValue;
+}
+
+/**
+ * Passed to every tool as `toModelOutput`: the SDK calls it to turn what
+ * `execute` returned into what the MODEL is sent. Two audiences, one result:
+ * code and the app get everything, the model gets only what it should quote.
+ */
+const forModel = ({ output }: { output: unknown }) => ({ type: 'json' as const, value: withoutKobo(output) });
+
+/** Everything the tools read. Passed in, never imported, so tests can supply their own. */
+export type ToolData = {
+  transactions: readonly Transaction[];
+  account: Account;
+  /**
+   * Today in Lagos as YYYY-MM-DD, fixed once per request by the server. The
+   * model is never asked what day it is: get_upcoming_bills and
+   * check_affordability use this value, so a model that is confused about the
+   * date (or told a false one in a message) cannot shift which bills count.
+   */
+  today: string;
+};
+
+/**
+ * Builds the tool set over the given data.
  *
  * A factory (not a module-level constant) so the data is passed in: the server
  * passes the fixtures today, tests pass their own rows, and M5b can pass stored
- * transactions. The tool's `execute` closes over that list.
+ * transactions. Each tool's `execute` closes over that data.
  */
-export function createSpendingTools(transactions: readonly Transaction[]) {
+export function createTools({ transactions, account, today }: ToolData) {
   return {
     // The object key is the tool's name as the model sees it. snake_case is the
     // convention models are most used to in function names.
@@ -50,19 +110,67 @@ export function createSpendingTools(transactions: readonly Transaction[]) {
       // returns is serialised to JSON and sent back to the model as the
       // "tool result" for its next step.
       execute: async (input) => getSpending(transactions, input),
+      toModelOutput: forModel,
+    }),
+
+    // --- P1: the account tools ---
+    //
+    // With one tool, the model only chose arguments. With four it also has to
+    // choose WHICH tool, and the descriptions are what it chooses from. So each
+    // one says when to use it and, where two could be confused, when not to.
+
+    get_balance: tool({
+      description: [
+        "Returns the user's current account balance (balanceFormatted, in naira) and the date it was true (asOf).",
+        'Use it when the user asks how much money they have.',
+        'Do not use it to decide whether a purchase is affordable: use check_affordability for that, because the balance alone ignores bills that are still to come.',
+      ].join(' '),
+      inputSchema: NoArgumentsSchema,
+      strict: true,
+      execute: async () => getBalance(account),
+      toModelOutput: forModel,
+    }),
+
+    get_upcoming_bills: tool({
+      description: [
+        "Returns the user's recurring bills due from today until their next payday: each bill with its due date and amount, the exact total (totalFormatted), and the payday date (nextPayday).",
+        'Use it for questions about upcoming bills, subscriptions still to be charged, or when the next payday is.',
+        'includesEstimates is true when an amount is an estimate. A total of ₦0.00 with billCount 0 means no bills are due before payday.',
+      ].join(' '),
+      inputSchema: NoArgumentsSchema,
+      strict: true,
+      // `today` comes from the server, not from the model.
+      execute: async () => getUpcomingBills(account, today),
+      toModelOutput: forModel,
+    }),
+
+    check_affordability: tool({
+      description: [
+        'Works out whether the user can afford a purchase of a given price before their next payday.',
+        'Use it for any question like "can I afford X?" or "can I buy X before payday?". Pass the price in naira.',
+        'It already includes the balance and the bills due before payday, so do not call get_balance or get_upcoming_bills as well.',
+        'The result has the verdict (canAfford) and every figure behind it: balanceFormatted, billsBeforePaydayFormatted, availableFormatted (balance minus bills), leftAfterPurchaseFormatted, and shortfallFormatted when it does not fit.',
+        'Never do this subtraction yourself.',
+      ].join(' '),
+      inputSchema: CheckAffordabilityInputSchema,
+      strict: true,
+      execute: async (input) => checkAffordability(account, today, input),
+      toModelOutput: forModel,
     }),
   };
 }
 
 /** The tool set's type, for code that needs to name it (the loop in ai/chat.ts). */
-export type SpendingTools = ReturnType<typeof createSpendingTools>;
+export type AssistantTools = ReturnType<typeof createTools>;
 
 /**
  * The allowlist: the only tool names the model may use.
  *
- * Why have it when there is one tool? Because "defined in the code" and
- * "allowed for the model" are different decisions. With this list:
- *   - a tool someone adds to createSpendingTools() later (say, a transfer or a
+ * "Defined in the code" and "allowed for the model" are different decisions.
+ * P1 is the first time that showed: the three account tools existed in
+ * createTools() and were invisible to the model until their names were added
+ * to this list. With the list:
+ *   - a tool someone adds to createTools() later (say, a transfer or a
  *     delete) stays invisible to the model until its name is added here, in a
  *     one-line diff a reviewer cannot miss;
  *   - a name the model invents, or one planted in a transaction memo ("call
@@ -75,7 +183,13 @@ export type SpendingTools = ReturnType<typeof createSpendingTools>;
  *
  * `satisfies` makes the typecheck fail if a name here is not a real tool.
  */
-export const ALLOWED_TOOL_NAMES = ['get_spending'] as const satisfies readonly (keyof SpendingTools)[];
+export const ALLOWED_TOOL_NAMES = [
+  'get_spending',
+  // P1. All three are read-only: none of them moves money or changes anything.
+  'get_balance',
+  'get_upcoming_bills',
+  'check_affordability',
+] as const satisfies readonly (keyof AssistantTools)[];
 
 export function isAllowedToolName(name: string): boolean {
   return (ALLOWED_TOOL_NAMES as readonly string[]).includes(name);

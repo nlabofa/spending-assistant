@@ -11,7 +11,13 @@ import { test } from 'node:test';
 import type { Account } from '@spending-assistant/shared';
 
 import { loadAccount } from '../data/account';
-import { getBalance, getUpcomingBills, nextPayday } from './account';
+import {
+  checkAffordability,
+  CheckAffordabilityInputSchema,
+  getBalance,
+  getUpcomingBills,
+  nextPayday,
+} from './account';
 
 const account = loadAccount();
 
@@ -107,4 +113,71 @@ test('a bill due on payday is not counted, and one before a mid-month payday is'
     result.bills.map((bill) => [bill.name, bill.dueDate]),
     [['Gym', '2026-12-05']],
   );
+});
+
+// --- check_affordability (P1 step 3) ---
+
+test('₦85k shoes early in the month: affordable, with every figure shown', () => {
+  // By hand: balance 811,516.00 − bills 56,186.00 = 755,330.00 available;
+  // 755,330.00 − 85,000.00 = 670,330.00 left.
+  const result = checkAffordability(account, '2026-12-02', { amountNaira: 85_000 });
+
+  assert.equal(result.amountFormatted, '₦85,000.00');
+  assert.equal(result.balanceFormatted, '₦811,516.00');
+  assert.equal(result.billsBeforePaydayFormatted, '₦56,186.00');
+  assert.equal(result.availableFormatted, '₦755,330.00');
+  assert.equal(result.leftAfterPurchaseFormatted, '₦670,330.00');
+  assert.equal(result.canAfford, true);
+  assert.equal(result.shortfallKobo, 0);
+  assert.equal(result.nextPayday, '2027-01-01');
+  assert.equal(result.billCount, 4);
+});
+
+test('a price above what is left after bills: not affordable, with the shortfall', () => {
+  // ₦800,000 is under the balance (811,516) but over what is available after
+  // bills (755,330). This is the case the tool exists for: the balance alone
+  // would say yes.
+  const result = checkAffordability(account, '2026-12-02', { amountNaira: 800_000 });
+
+  assert.equal(result.canAfford, false);
+  assert.equal(result.leftAfterPurchaseFormatted, '-₦44,670.00');
+  assert.equal(result.shortfallFormatted, '₦44,670.00');
+});
+
+test('a price equal to what is available is affordable, with nothing left', () => {
+  const result = checkAffordability(account, '2026-12-02', { amountNaira: 755_330 });
+
+  assert.equal(result.canAfford, true);
+  assert.equal(result.leftAfterPurchaseKobo, 0);
+});
+
+test('the same price can be affordable late in the month and not early', () => {
+  // Nothing about the purchase changed, only "today": by the 19th every bill
+  // has gone out, so they no longer reduce what is available.
+  const early = checkAffordability(account, '2026-12-02', { amountNaira: 800_000 });
+  const late = checkAffordability(account, '2026-12-19', { amountNaira: 800_000 });
+
+  assert.equal(early.canAfford, false);
+  assert.equal(late.canAfford, true);
+  assert.equal(late.billCount, 0);
+});
+
+test('kobo in the price are kept exactly', () => {
+  // 19.99 * 100 is 1998.9999999999998 in floating point; cutting off the
+  // decimals instead of rounding would lose a kobo.
+  const result = checkAffordability(account, '2026-12-19', { amountNaira: 19.99 });
+
+  assert.equal(result.amountKobo, 1_999);
+  assert.equal(result.amountFormatted, '₦19.99');
+});
+
+test('the price schema rejects what a model might get wrong', () => {
+  const parse = (value: unknown) => CheckAffordabilityInputSchema.safeParse(value).success;
+
+  assert.equal(parse({ amountNaira: 85_000 }), true);
+  assert.equal(parse({ amountNaira: 0 }), false); // not a purchase
+  assert.equal(parse({ amountNaira: -500 }), false);
+  assert.equal(parse({ amountNaira: '85k' }), false); // text, not a number
+  assert.equal(parse({ amountNaira: 5_000_000_000 }), false); // over the ceiling
+  assert.equal(parse({ amountNaira: 85_000, currency: 'USD' }), false); // unknown key
 });

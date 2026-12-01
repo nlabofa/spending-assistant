@@ -23,11 +23,11 @@ import { useTheme } from '@/hooks/use-theme';
 import { describeChatError } from '@/lib/chat-error';
 import { chatTransport } from '@/lib/chat-transport';
 
-// Questions the one tool we have (get_spending) can answer.
+// One question per kind of tool: spending (M3), affordability and bills (P1).
 const SUGGESTED_PROMPTS = [
   'How much did I spend on food in October?',
-  'Transport spending in November?',
-  'Compare my groceries in October and November',
+  'Can I afford ₦85,000 shoes before payday?',
+  'What bills are due before payday?',
 ];
 
 /**
@@ -110,8 +110,8 @@ export default function ChatScreen() {
             {messages.length === 0 && (
               <>
                 <ThemedText type="small" themeColor="textSecondary">
-                  Ask about your spending. Totals are worked out in code on the server, not by the
-                  model.
+                  Ask about your spending, balance and bills. Every figure is worked out in code on
+                  the server, not by the model.
                 </ThemedText>
                 <View style={styles.chips}>
                   {SUGGESTED_PROMPTS.map((prompt) => (
@@ -164,7 +164,7 @@ export default function ChatScreen() {
               // The same limit the server enforces, so the user finds out while
               // typing, not from a 400.
               maxLength={MAX_QUESTION_LENGTH}
-              placeholder="Ask about your spending"
+              placeholder="Ask about your money"
               placeholderTextColor={theme.textSecondary}
               returnKeyType="send"
               submitBehavior="submit"

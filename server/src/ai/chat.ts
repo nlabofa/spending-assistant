@@ -14,7 +14,7 @@
  * re-sending for us when `stopWhen` allows more than one step;
  * scripts/raw-openai-tool-call.ts (step 8) does it by hand.
  */
-import type { ChatStep, ChatToolCall, ChatUsage, Transaction } from '@spending-assistant/shared';
+import type { Account, ChatStep, ChatToolCall, ChatUsage, Transaction } from '@spending-assistant/shared';
 import { CATEGORIES, CATEGORY_LABELS } from '@spending-assistant/shared';
 import {
   APICallError,
@@ -28,7 +28,7 @@ import {
 } from 'ai';
 
 import { CATEGORY_GUIDE } from './categorise';
-import { createSpendingTools, isAllowedToolName } from './tools';
+import { createTools, isAllowedToolName } from './tools';
 
 /**
  * The most model requests one question may use.
@@ -62,18 +62,40 @@ export const NO_ANSWER_FALLBACK =
  */
 export function buildChatInstructions(today: string, dataFrom: string, dataTo: string): string {
   return [
-    "You answer questions about the user's own spending in a Nigerian personal finance app.",
+    "You answer questions about the user's own spending and account in a Nigerian personal finance app.",
     `Today is ${today}. Dates are Nigerian local time. Amounts are in naira (₦).`,
     `You only have transactions from ${dataFrom} to ${dataTo}.`,
     '',
     'Rules:',
     // Grounding: the answer must come from tool output, not from the model's guess.
-    '- For any amount, call get_spending and quote totalFormatted exactly as returned. Never calculate, estimate or round amounts yourself.',
-    '- If the question is about dates outside the data range, or about something no tool covers (balances, future bills, other people), say you do not have that information. Do not guess.',
+    // The tools return every amount twice, as kobo and as text ending in
+    // "Formatted". The model quotes the text, so it never converts or rounds.
+    '- Every amount in your answer must come from a tool result. Quote the fields ending in "Formatted" exactly as returned. Never calculate, add, subtract, estimate or round amounts yourself.',
+    '- If the question is about dates outside the data range, or about something no tool covers (other people, investments, loans, exchange rates), say you do not have that information. Do not guess.',
     '- If get_spending returns zero transactions, say there was no spending in that category for that period.',
-    '- Keep the answer to one or two sentences and mention the period and category you used.',
+    // P1: which tool for which question. The tool descriptions say the same
+    // thing; repeating the routing here makes the choice less dependent on any
+    // one description being read carefully.
+    '- For how much was spent, call get_spending. For how much money the user has, call get_balance and say the date the balance is from (asOf). For upcoming bills or when payday is, call get_upcoming_bills.',
+    '- For "can I afford this?" or "can I buy this before payday?", call check_affordability with the price. If the user gave no price, ask for it and do not call the tool. Do not call get_balance or get_upcoming_bills for these questions: check_affordability already includes both.',
+    // The verdict is a boolean computed in code. The model reports it; it does
+    // not get to re-derive it from the figures.
+    '- When you answer an affordability question, give the verdict from canAfford, then the figures behind it: the balance, the bills due before payday, and what would be left (or the shortfall).',
+    // A fixed sentence, not "mention that...". The first real-model run showed
+    // the looser wording being skipped in every answer. The check only knows
+    // declared bills, and an unqualified "you can afford it" overstates that.
+    '- End every affordability answer with exactly this sentence: "This counts your known recurring bills, not day-to-day spending before payday."',
+    // An estimate presented as exact is a small lie the user cannot detect.
+    '- If includesEstimates is true, say the bills total is approximate.',
+    // The line between information and advice. "It fits" is arithmetic;
+    // "you should buy it" is a judgement about someone's life and money.
+    '- Report what the numbers show. Do not tell the user whether they should make a purchase, and do not give financial advice.',
+    '- Keep the answer to one or two sentences (up to four for an affordability question) and mention the period and category you used for spending.',
+    // Tool results carry dates as 2027-01-01. Left alone, the model copied that
+    // form in some answers and wrote "January 1, 2027" in others.
+    '- Write dates the way a person would, as day month year, for example 1 January 2027. Never write a date as 2027-01-01.',
     // The app shows the text as-is, so "**₦18,500.00**" would appear with the asterisks.
-    '- Write plain text only. No markdown: no asterisks, no bullet points, no headings.',
+    '- Write plain text only. No markdown: no asterisks, no bullet points, no numbered lists, no headings. To list several bills or transactions, write them in one sentence separated by commas.',
     // Without this the model writes the internal id ("food dining", "airtime data").
     '- When you name a category, use its display name from the list below, not its id.',
     // get_spending totals ONE category. Asked for "the biggest category" or
@@ -127,6 +149,8 @@ export type ChatOutcome = {
 export type AnswerQuestionOptions = {
   model: LanguageModel;
   transactions: readonly Transaction[];
+  /** Balance, payday and bills, for the P1 account tools. */
+  account: Account;
   question: string;
   /** Injectable so tests get a fixed date. Defaults to the real clock. */
   now?: Date;
@@ -251,24 +275,30 @@ export function formatChatStep(step: ChatStep): string[] {
 function buildLoopSettings({
   model,
   transactions,
+  account,
   now,
   onStep,
 }: {
   model: LanguageModel;
   transactions: readonly Transaction[];
+  account: Account;
   now: Date;
   onStep: ((step: ChatStep) => void) | undefined;
 }) {
   const range = dataRange(transactions);
   const steps: ChatStep[] = [];
+  // Worked out once per request and used twice: in the prompt (so the model
+  // can turn "this month" into dates) and inside the tools (so bills and
+  // payday are counted from the same day, whatever the model believes).
+  const today = lagosDate(now);
 
   return {
     /** Filled in as the run progresses; read it after (or during) the run. */
     steps,
     settings: {
       model,
-      instructions: buildChatInstructions(lagosDate(now), range.from, range.to),
-      tools: onlyAllowedTools(createSpendingTools(transactions)),
+      instructions: buildChatInstructions(today, range.from, range.to),
+      tools: onlyAllowedTools(createTools({ transactions, account, today })),
 
       // The loop. Without stopWhen, the SDK makes one request and returns the
       // tool call unanswered (finish reason "tool-calls"). With it, the SDK
@@ -303,11 +333,12 @@ function findDisallowedCall(steps: readonly ChatStep[]): ChatToolCall | undefine
 export async function answerQuestion({
   model,
   transactions,
+  account,
   question,
   now = new Date(),
   onStep,
 }: AnswerQuestionOptions): Promise<ChatOutcome> {
-  const { settings, steps } = buildLoopSettings({ model, transactions, now, onStep });
+  const { settings, steps } = buildLoopSettings({ model, transactions, account, now, onStep });
 
   try {
     const result = await generateText({ ...settings, prompt: question });
@@ -371,6 +402,7 @@ export type StreamSummary = {
 export type StreamAnswerOptions = {
   model: LanguageModel;
   transactions: readonly Transaction[];
+  account: Account;
   /** The conversation so far, already cleaned by toModelHistory(). */
   messages: ModelMessage[];
   now?: Date;
@@ -400,13 +432,14 @@ export type StreamAnswerOptions = {
 export function streamAnswer({
   model,
   transactions,
+  account,
   messages,
   now = new Date(),
   onStep,
   onEnd,
   onError,
 }: StreamAnswerOptions) {
-  const { settings, steps } = buildLoopSettings({ model, transactions, now, onStep });
+  const { settings, steps } = buildLoopSettings({ model, transactions, account, now, onStep });
 
   return streamText({
     ...settings,

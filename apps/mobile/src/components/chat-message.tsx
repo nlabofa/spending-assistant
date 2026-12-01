@@ -5,11 +5,104 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { formatDateRange } from '@/lib/date';
+import { formatDateRange, formatShortDate } from '@/lib/date';
 
 import { ThemedText } from './themed-text';
 
 type MessagePart = UIMessage['parts'][number];
+
+/**
+ * Reads one field from a value that arrived over the network.
+ *
+ * A tool part's `input` and `output` are typed `unknown`, so every field is
+ * checked before use instead of trusting the shape. Returns the field only if
+ * it is a string or a number, which is all the status lines need.
+ */
+function field(value: unknown, key: string): string | number | null {
+  if (typeof value !== 'object' || value === null || !(key in value)) return null;
+  const found = (value as Record<string, unknown>)[key];
+  return typeof found === 'string' || typeof found === 'number' ? found : null;
+}
+
+const stringField = (value: unknown, key: string) => {
+  const found = field(value, key);
+  return typeof found === 'string' ? found : null;
+};
+
+const numberField = (value: unknown, key: string) => {
+  const found = field(value, key);
+  return typeof found === 'number' ? found : null;
+};
+
+/** "3 transactions", "1 bill". */
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * The wording for one tool: what to say while it runs and once it has
+ * returned. P1 turned this into a table because there are now four tools.
+ *
+ * An entry here is display text only. Which tools the model may call is
+ * decided by the server's allowlist; a tool missing from this table still
+ * works and gets the generic "Checking…" line.
+ *
+ * Every word comes from the tool's arguments or its result, which our server
+ * validated or produced. None of it is the model's wording, so the user can
+ * check the model's sentence against it.
+ */
+const TOOL_STATUS: Record<
+  string,
+  { running: (input: unknown) => string; done: (input: unknown, output: unknown) => string }
+> = {
+  get_spending: {
+    running: (input) => {
+      const subject = spendingSubject(input);
+      return subject === null ? 'Checking your transactions…' : `Checking ${subject}…`;
+    },
+    done: (input, output) => {
+      const subject = spendingSubject(input);
+      const n = numberField(output, 'transactionCount');
+      const counted = n === null ? '' : ` · ${plural(n, 'transaction')}`;
+      return subject === null ? `Checked your transactions${counted}` : `Checked ${subject}${counted}`;
+    },
+  },
+  get_balance: {
+    running: () => 'Checking your balance…',
+    done: (_input, output) => {
+      const asOf = stringField(output, 'asOf');
+      // The date matters: this balance is a fixture, not a live figure.
+      return asOf === null ? 'Checked your balance' : `Checked your balance · as of ${formatShortDate(asOf)}`;
+    },
+  },
+  get_upcoming_bills: {
+    running: () => 'Checking bills before payday…',
+    done: (_input, output) => {
+      const payday = stringField(output, 'nextPayday');
+      const n = numberField(output, 'billCount');
+      const until = payday === null ? 'before payday' : `before payday on ${formatShortDate(payday)}`;
+      return n === null ? `Checked bills ${until}` : `Checked bills ${until} · ${plural(n, 'bill')}`;
+    },
+  },
+  check_affordability: {
+    running: () => 'Checking your balance and bills…',
+    done: (_input, output) => {
+      // The price as the SERVER understood it. If the model misread "85k",
+      // this line is where the user would see it.
+      const price = stringField(output, 'amountFormatted');
+      const n = numberField(output, 'billCount');
+      const counted = n === null ? '' : ` · ${plural(n, 'bill')} before payday`;
+      return price === null ? `Checked what you can afford${counted}` : `Checked if ${price} fits${counted}`;
+    },
+  },
+};
+
+/** "Food & dining, 1–31 Oct 2026", from get_spending's arguments. */
+function spendingSubject(input: unknown): string | null {
+  const category = stringField(input, 'category');
+  const from = stringField(input, 'from');
+  const to = stringField(input, 'to');
+  if (category === null || from === null || to === null || !(category in CATEGORY_LABELS)) return null;
+  return `${CATEGORY_LABELS[category as Category]}, ${formatDateRange(from, to)}`;
+}
 
 /**
  * One line describing a tool call, e.g. "Checked Food & dining, 1–31 Oct 2026 · 3 transactions".
@@ -19,15 +112,8 @@ type MessagePart = UIMessage['parts'][number];
  *
  *   input-streaming    the model is still writing the arguments
  *   input-available    the arguments are complete; our server is running the tool
- *   output-available   the tool returned; `output` is what getSpending() produced
+ *   output-available   the tool returned; `output` is what our function produced
  *   output-error       the tool did not run (bad arguments, unknown tool)
- *
- * Everything shown here comes from the tool's arguments and result, which our
- * code produced or validated. None of it is the model's wording, so the user
- * can check the model's sentence against it.
- *
- * `input` and `output` are typed `unknown`: they arrive over the network, so we
- * check each field before using it instead of trusting the shape.
  */
 function toolStatusText(part: MessagePart, isStreaming: boolean): string | null {
   if (!isToolUIPart(part)) return null;
@@ -37,39 +123,16 @@ function toolStatusText(part: MessagePart, isStreaming: boolean): string | null 
   const unfinished = part.state === 'input-streaming' || part.state === 'input-available';
   if (unfinished && !isStreaming) return 'Stopped before the check finished';
 
-  if (getToolName(part) !== 'get_spending') return 'Checking…';
-
-  const input: unknown = part.input;
-  const subject =
-    typeof input === 'object' &&
-    input !== null &&
-    'category' in input &&
-    'from' in input &&
-    'to' in input &&
-    typeof input.category === 'string' &&
-    typeof input.from === 'string' &&
-    typeof input.to === 'string' &&
-    input.category in CATEGORY_LABELS
-      ? `${CATEGORY_LABELS[input.category as Category]}, ${formatDateRange(input.from, input.to)}`
-      : null;
+  const status = TOOL_STATUS[getToolName(part)];
+  if (status === undefined) return 'Checking…';
 
   switch (part.state) {
     case 'input-streaming':
       return 'Working out what to check…';
     case 'input-available':
-      return subject === null ? 'Checking your transactions…' : `Checking ${subject}…`;
-    case 'output-available': {
-      const output: unknown = part.output;
-      const count =
-        typeof output === 'object' &&
-        output !== null &&
-        'transactionCount' in output &&
-        typeof output.transactionCount === 'number'
-          ? output.transactionCount
-          : null;
-      const counted = count === null ? '' : ` · ${count} transaction${count === 1 ? '' : 's'}`;
-      return subject === null ? `Checked your transactions${counted}` : `Checked ${subject}${counted}`;
-    }
+      return status.running(part.input);
+    case 'output-available':
+      return status.done(part.input, part.output);
     case 'output-error':
       return 'Could not check that: the request was not valid';
     default:
@@ -82,12 +145,12 @@ function toolStatusText(part: MessagePart, isStreaming: boolean): string | null 
  *
  * Closed (the default) it is one line: the live status while the request runs
  * ("Checking Transport, 1–31 Oct 2026…"), then a count once it is done
- * ("Checked your transactions · 2 lookups"). Open, it lists every call.
+ * ("Checked your account · 2 lookups"). Open, it lists every call.
  *
  * Why collapsed by default: most people want the answer, not the working. But
  * the working has to be one tap away, because it is the evidence for the
- * answer: which category and dates were actually looked up, and how many
- * transactions were behind the total.
+ * answer: which category and dates were actually looked up, how many
+ * transactions were behind a total, and what price was checked.
  *
  * The open/closed state is ordinary component state, kept per message. It is
  * not part of the conversation and is never sent to the server.
@@ -98,7 +161,8 @@ function ToolActivity({ lines, isStreaming }: { lines: string[]; isStreaming: bo
   const summary = isStreaming
     ? // While running, the newest line is the most useful thing to show.
       (lines[lines.length - 1] ?? '')
-    : `Checked your transactions · ${lines.length} lookup${lines.length === 1 ? '' : 's'}`;
+    : // "Account", not "transactions": since P1 a lookup may be the balance or bills.
+      `Checked your account · ${plural(lines.length, 'lookup')}`;
 
   return (
     <View style={styles.toolActivity}>
