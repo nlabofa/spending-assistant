@@ -35,6 +35,7 @@ import {
 } from "ai";
 
 import { CATEGORY_GUIDE } from "./categorise";
+import { foreignPriceNote, foreignPriceWithoutNaira } from "./price-currency";
 import { createTools, isAllowedToolName } from "./tools";
 
 /**
@@ -505,12 +506,15 @@ function buildLoopSettings({
   model,
   transactions,
   account,
+  userTexts,
   now,
   onStep,
 }: {
   model: LanguageModel;
   transactions: readonly Transaction[];
   account: Account;
+  /** Every user message of the conversation, oldest first. Read by code, for the currency check. */
+  userTexts: readonly string[];
   now: Date;
   onStep: ((step: ChatStep) => void) | undefined;
 }) {
@@ -521,13 +525,34 @@ function buildLoopSettings({
   // payday are counted from the same day, whatever the model believes).
   const today = lagosDate(now);
 
+  // The currency guard (q062 in the question bank). If the price being
+  // discussed is in dollars, pounds and so on, two things change for THIS
+  // request only:
+  //   1. check_affordability is taken out of the tool set, the same way a
+  //      tool that is not on the allowlist is. The model is not told it
+  //      exists, so it cannot be called with an invented naira figure.
+  //   2. a short note is added to the instructions: do not convert, ask for
+  //      the price in naira.
+  // The decision is made here, in code, from the user's own words. It does
+  // not depend on the model noticing the "$".
+  const foreignPrice = foreignPriceWithoutNaira(userTexts);
+  const allowed = onlyAllowedTools(createTools({ transactions, account, today }));
+  const tools =
+    foreignPrice === null
+      ? allowed
+      : Object.fromEntries(Object.entries(allowed).filter(([name]) => name !== "check_affordability"));
+  const baseInstructions = buildChatInstructions(today, range.from, range.to);
+
   return {
     /** Filled in as the run progresses; read it after (or during) the run. */
     steps,
+    /** The foreign currency that switched the affordability check off for this request, or null. */
+    foreignPrice,
     settings: {
       model,
-      instructions: buildChatInstructions(today, range.from, range.to),
-      tools: onlyAllowedTools(createTools({ transactions, account, today })),
+      instructions:
+        foreignPrice === null ? baseInstructions : `${baseInstructions}\n\n${foreignPriceNote(foreignPrice)}`,
+      tools,
 
       // The loop. Without stopWhen, the SDK makes one request and returns the
       // tool call unanswered (finish reason "tool-calls"). With it, the SDK
@@ -598,6 +623,7 @@ export async function answerQuestion({
     model,
     transactions,
     account,
+    userTexts: [question],
     now,
     onStep,
   });
@@ -710,6 +736,8 @@ export type StreamAnswerOptions = {
   onEnd?: (summary: StreamSummary) => void;
   /** Called if the provider call fails mid-stream. Gets a ChatError, never the raw error. */
   onError?: (error: ChatError) => void;
+  /** Called at once if the currency guard switched check_affordability off (see buildLoopSettings). */
+  onForeignPrice?: (currencyCode: string) => void;
 };
 
 /**
@@ -737,14 +765,21 @@ export function streamAnswer({
   onStep,
   onEnd,
   onError,
+  onForeignPrice,
 }: StreamAnswerOptions) {
-  const { settings, steps } = buildLoopSettings({
+  const { settings, steps, foreignPrice } = buildLoopSettings({
     model,
     transactions,
     account,
+    // The user's side of the conversation only. toModelHistory() has already
+    // reduced every message to plain text.
+    userTexts: messages.flatMap((message) =>
+      message.role === "user" && typeof message.content === "string" ? [message.content] : [],
+    ),
     now,
     onStep,
   });
+  if (foreignPrice !== null) onForeignPrice?.(foreignPrice);
 
   return streamText({
     ...settings,

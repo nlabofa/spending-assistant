@@ -416,3 +416,21 @@ test('stream: no chunk when every suggestion was dropped, and a failed second ca
     assert.equal(joinedText(text), 'You spent ₦18,500.00 on food in October.');
   }
 });
+
+// --- The currency guard (q062) ---
+
+test('stream: the guard reads the user\'s side of the whole conversation, not only the last message', async () => {
+  const { model, requests } = scriptedModel([textReply('I can only check a price in naira. What is the price in naira?')]);
+
+  await post('/chat/stream', model, {
+    messages: [
+      userMessage('The headphones are $100'),
+      { id: 'm2', role: 'assistant', parts: [{ type: 'text', text: 'What is the price in naira?' }] },
+      userMessage('ok, can I afford them?'),
+    ],
+  });
+
+  // The latest message has no price in it; the dollar price two messages back still counts.
+  assert.ok(!requests[0]?.tools?.some((tool) => tool.name === 'check_affordability'));
+  assert.equal(requests[0]?.tools?.length, 3);
+});

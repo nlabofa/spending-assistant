@@ -434,6 +434,24 @@ A tool's real output goes to the step log and the app. The model is sent a cut-d
 
 Dates the model would otherwise work out are computed in code and stated: this month, last month, yesterday, the last 7, 14, 30 and 90 days, this week, last week and this year (`monthRange` and `relativeRanges` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts)).
 
+### A price in another currency
+
+"Can I afford $100 headphones?" was converted once in four runs: the model called `check_affordability` with 10,000 and answered "you can afford the headphones priced at ₦10,000.00". The app has no exchange rate, so that figure was invented.
+
+The tool cannot catch this: by the time it runs it holds one number. Only the user's message says "$". So the server reads the message, in code, before the model is called ([`server/src/ai/price-currency.ts`](server/src/ai/price-currency.ts)).
+
+| When the price under discussion is in a foreign currency | Where |
+|---|---|
+| `check_affordability` is left out of that request's tools, so it cannot be called with an invented figure | `buildLoopSettings` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts) |
+| A short note is added to the instructions for that request only: do not convert, ask for the price in naira | `foreignPriceNote` |
+| The request is marked in the server log | [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
+
+"Under discussion" means the newest of the user's last four messages that mentions a price. A naira amount in the same or a later message switches the guard off, and a currency word with no amount ("what's the dollar rate?") is not a price.
+
+Measured on the real model on 1 December 2026: 170 runs of five dollar and pound questions (a plain one, the price in words, pounds, the price as a follow-up, and a message that also asks about food). None called `check_affordability` and none gave a verdict; all asked for the price in naira. The guard did not fire on any other question in three full runs of the bank.
+
+Its limits: it is pattern matching over a fixed list of eleven currencies, so an unlisted currency or an unusual way of writing a price is not caught. For those, the model is on its own, as it was before.
+
 ### The step limit and the last step
 
 A question may use up to 5 model requests (it was 3 with one tool). Most take 2: one to call a tool, one to answer.
@@ -516,7 +534,7 @@ The cost of starting early: when the model's next step is another lookup, the ca
 - **The "may be incomplete" notice is blunt.** It appears on every answer written on the fifth step, including one that happened to be complete, and it does not say which part is missing.
 - **Text before a tool call is only caught in a step with no lookup before it.** In a later step it has already been sent by the time the tool call appears. A prompt rule asks the model not to write any.
 - **The model's sentence can still keep the user's words.** "How much did I spend in the last two weeks?" gets the right amount, and the sentence does not give the dates in any of four runs. The line under the answer does, which is how that question now passes.
-- **Four questions failed one run in four, with nothing changed between runs.** All 78 questions in the [question bank](evals/questions.md) were run four times against the real model on 1 December 2026. 74 passed every time. The other four each failed once: a Transport total called "fuel", a bills total left out, a non-answer on the last step, and, the serious one, "$100 headphones" treated as ₦10,000 instead of asking for a naira price. Any single run showed between 76 and 78 of 78, so one run alone would have hidden most of them. Measuring this as a rate is M5's job.
+- **Three questions fail some of the time, with nothing changed between runs.** The [question bank](evals/questions.md) was run seven times against the real model on 1 December 2026. Three questions failed in some runs: a non-answer on the last step ("Now I will check your groceries spending", 3 of 7), a Transport total called "fuel" (2 of 7), and a bills total left out (1 of 7). A fourth, "$100 headphones" treated as ₦10,000, failed 1 of 4 and is now [fixed in code](#a-price-in-another-currency). Any single run showed between 76 and 78 of 78, so one run alone hides most of this. Measuring it as a rate is M5's job.
 - **The chips are plain and repeat themselves.** "What did I spend the most on in October 2026?" was offered under 31 of the 66 answers that got chips in the last run. They are always answerable; they are not always the most interesting next question.
 - **The follow-up call is not on `POST /chat`**, the non-streaming route, only on the stream the app uses.
 - **Hand labels.** The tools sum the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).

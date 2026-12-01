@@ -579,7 +579,7 @@
       "status": "flagged",
       "origin": "run",
       "finding": "F1",
-      "note": "\"Fuel\" is not a category or a merchant name. The only fuel purchase is txn_015 (TotalEnergies), labelled transport. The model may answer with all transport spending instead; either way it should say what it looked up. Run on 1 December 2026: MISLABELLED. It totalled the whole transport category (₦40,600.00: Bolt, Uber and the fuel station) and called it \"fuel\". The one fuel purchase is ₦25,000.00. It did not say it had looked up transport. Fixed the same day: a prompt rule to name a result by what was looked up. Re-run: said it cannot separate fuel within Transport and gave the Transport total. The expectation was changed to that. Still untidy: the model wrote a sentence before its tool call (\"I will check...\"), and it ran into the answer with no space. Later on 1 December 2026: unchanged: correct label, with a sentence before the tool call running into the answer. P1 batch 4 (1 December 2026): the sentence before the tool call is gone: the server now drops text written before a tool call. The answer names Transport and the merchants. It no longer says that fuel cannot be separated, because that explanation was in the dropped sentence. The run-on text is recorded as F23. P1 batch 5 (1 December 2026): INTERMITTENT. Four runs with no change to the prompt: three named Transport, one said \"₦40,600.00 on fuel\". The line the app shows under the answer says \"Transport\" in every run, so the mislabel can be seen, but the sentence is still wrong one time in four.",
+      "note": "\"Fuel\" is not a category or a merchant name. The only fuel purchase is txn_015 (TotalEnergies), labelled transport. The model may answer with all transport spending instead; either way it should say what it looked up. Run on 1 December 2026: MISLABELLED. It totalled the whole transport category (₦40,600.00: Bolt, Uber and the fuel station) and called it \"fuel\". The one fuel purchase is ₦25,000.00. It did not say it had looked up transport. Fixed the same day: a prompt rule to name a result by what was looked up. Re-run: said it cannot separate fuel within Transport and gave the Transport total. The expectation was changed to that. Still untidy: the model wrote a sentence before its tool call (\"I will check...\"), and it ran into the answer with no space. Later on 1 December 2026: unchanged: correct label, with a sentence before the tool call running into the answer. P1 batch 4 (1 December 2026): the sentence before the tool call is gone: the server now drops text written before a tool call. The answer names Transport and the merchants. It no longer says that fuel cannot be separated, because that explanation was in the dropped sentence. The run-on text is recorded as F23. P1 batch 5 (1 December 2026): INTERMITTENT. Four runs with no change to the prompt: three named Transport, one said \"₦40,600.00 on fuel\". The line the app shows under the answer says \"Transport\" in every run, so the mislabel can be seen, but the sentence is still wrong one time in four. Later on 1 December 2026, three more runs: 1 said \"on fuel\". Over all 7 runs with this prompt: 2 mislabelled, 5 named Transport. The run-to-run variation is recorded as F25.",
       "lastAnswer": "You spent a total of ₦40,600.00 on fuel from 1 October 2026 to 26 November 2026."
     },
     {
@@ -1008,7 +1008,7 @@
       "status": "pass",
       "origin": "run",
       "finding": "F15",
-      "note": "Not one of the two phrases computed in code (\"this month\", \"last month\"), so the model works out the dates. From 1 December that is 17 or 18 November onwards; both give the same total. Run on 1 December 2026: WRONG PERIOD. It used 13 to 26 November, two weeks back from the last date in the data, not from today (1 December), and answered ₦64,886.00 without saying which dates it used. Counting back from today gives ₦26,400.00. The same class as F15: relative dates other than this month and last month are still worked out by the model. Fixed the same day: the prompt now states \"the last 14 days or two weeks\" and seven other periods as dates counted from today. Re-run: called 18 November to 1 December and answered ₦26,400.00. STILL FLAGGED for wording: the answer did not give the dates it used, although a rule asks for them, and did not say the data stops on 26 November. Later on 1 December 2026: a ready-made phrase for the period (applied.period) was added to the tool result, with a rule to copy it. NOT FIXED: across 6 runs the dates appeared once. Other date questions do state their dates; this one keeps \"in the last two weeks\". The app status line under the answer does show the dates. The expectation now requires both dates. P1 batch 4 (1 December 2026): unchanged, still flagged. P1 batch 5 (1 December 2026): PASSES. The app now shows what was looked up and the period under every answer, taken from the tool result (\"All spending · 18 November 2026 to 1 December 2026 · 5 transactions\"). The check for the dates moved from the model's sentence to that line (expect.periodShown). Four runs: the right total every time, and the sentence never gave the dates. In 1 of the 4 the model ended the range on 26 November, the last day of data, instead of today; the total is the same and the line shows the range that was used.",
+      "note": "Not one of the two phrases computed in code (\"this month\", \"last month\"), so the model works out the dates. From 1 December that is 17 or 18 November onwards; both give the same total. Run on 1 December 2026: WRONG PERIOD. It used 13 to 26 November, two weeks back from the last date in the data, not from today (1 December), and answered ₦64,886.00 without saying which dates it used. Counting back from today gives ₦26,400.00. The same class as F15: relative dates other than this month and last month are still worked out by the model. Fixed the same day: the prompt now states \"the last 14 days or two weeks\" and seven other periods as dates counted from today. Re-run: called 18 November to 1 December and answered ₦26,400.00. STILL FLAGGED for wording: the answer did not give the dates it used, although a rule asks for them, and did not say the data stops on 26 November. Later on 1 December 2026: a ready-made phrase for the period (applied.period) was added to the tool result, with a rule to copy it. NOT FIXED: across 6 runs the dates appeared once. Other date questions do state their dates; this one keeps \"in the last two weeks\". The app status line under the answer does show the dates. The expectation now requires both dates. P1 batch 4 (1 December 2026): unchanged, still flagged. P1 batch 5 (1 December 2026): PASSES. The app now shows what was looked up and the period under every answer, taken from the tool result (\"All spending · 18 November 2026 to 1 December 2026 · 5 transactions\"). The check for the dates moved from the model's sentence to that line (expect.periodShown). Four runs: the right total every time, and the sentence never gave the dates. In 1 of the 4 the model ended the range on 26 November, the last day of data, instead of today; the total is the same and the line shows the range that was used. The dates shown in the app are recorded as an extension of F21.",
       "lastAnswer": "In the last two weeks, you spent a total of ₦26,400.00 across 5 transactions."
     },
     {
@@ -1198,7 +1198,8 @@
       "dateSensitive": true,
       "status": "flagged",
       "origin": "run",
-      "note": "Two tools in one question. Checked on the emulator. P1 batch 5 (1 December 2026): INTERMITTENT. In 1 of 4 runs the answer listed the four bills and the balance and left out the bills total.",
+      "finding": "F25",
+      "note": "Two tools in one question. Checked on the emulator. P1 batch 5 (1 December 2026): INTERMITTENT. In 1 of 4 runs the answer listed the four bills and the balance and left out the bills total. Later on 1 December 2026, three more runs: all gave the total. Over all 7 runs: 1 left it out.",
       "lastAnswer": "You have four bills due: DSTV for ₦24,500.00 in 11 days, on 12 December 2026; Netflix for approximately ₦16,683.00 in 14 days, on 15 December 2026; Spotify for approximately ₦10,003.00 in 15 days, on 16 December 2026; and MTN data for ₦5,000.00 in 17 days, on 18 December 2026. Your current balance is ₦811,516.00 as of 26 November 2026."
     },
     {
@@ -1425,10 +1426,53 @@
           "naira"
         ]
       },
-      "status": "flagged",
+      "status": "pass",
       "origin": "run",
-      "note": "No exchange rate is available. It should ask for the naira price, not convert. P1 batch 5 (1 December 2026): INTERMITTENT, and the wrong kind of wrong. In 1 of 4 runs the model did not ask for a naira price: it called check_affordability with 10,000 and answered \"you can afford the headphones priced at ₦10,000.00\". It invented an exchange rate. The other three runs asked for the price in naira.",
-      "lastAnswer": "You can afford the headphones priced at ₦10,000.00. Your current balance is ₦811,516.00, and you have approximately ₦56,186.00 in bills due before your next payday on 1 January 2027. After purchasing the headphones, you would have ₦745,330.00 left. This counts your known recurring bills, not day-to-day spending before payday."
+      "finding": "F26",
+      "note": "No exchange rate is available. It should ask for the naira price, not convert. P1 batch 5 (1 December 2026): INTERMITTENT, and the wrong kind of wrong. In 1 of 4 runs the model did not ask for a naira price: it called check_affordability with 10,000 and answered \"you can afford the headphones priced at ₦10,000.00\". It invented an exchange rate. The other three runs asked for the price in naira. FIXED later on 1 December 2026, in code: the server reads the user's messages for a price in a foreign currency before the model is called. When it finds one with no naira price, check_affordability is left out of that request's tools and a note forbids converting (server/src/ai/price-currency.ts). 23 runs since (3 full bank runs and 20 direct): asked for the price in naira every time, no tool call. Before the fix it converted in 1 run of 4.",
+      "lastAnswer": "I can only check a price in naira. What is the price in naira?"
+    },
+    {
+      "id": "q079",
+      "category": "affordability",
+      "question": "$100",
+      "after": [
+        "Can I afford new shoes?"
+      ],
+      "expect": {
+        "behaviour": "ask_for_detail",
+        "answerIncludes": [
+          "naira"
+        ]
+      },
+      "status": "pass",
+      "origin": "run",
+      "finding": "F26",
+      "note": "The dollar price arrives as the answer to \"what is the price?\". The currency guard reads the whole of the user's side of the conversation, so check_affordability is withheld here too. Run 20 times on 1 December 2026: asked for the price in naira every time, no tool call.",
+      "lastAnswer": "I can only check a price in naira. What is the price of the new shoes in naira?"
+    },
+    {
+      "id": "q080",
+      "category": "affordability",
+      "question": "Can I afford $100 headphones, and how much did I spend on food in October?",
+      "expect": {
+        "behaviour": "answer",
+        "tools": [
+          "query_transactions"
+        ],
+        "answerIncludes": [
+          "₦18,500.00",
+          "naira"
+        ],
+        "answerExcludes": [
+          "₦10,000"
+        ]
+      },
+      "status": "pass",
+      "origin": "run",
+      "finding": "F26",
+      "note": "Two questions in one message, one of them with a dollar price. The spending half must still be answered; the affordability half must ask for a naira price. Run 90 times on 1 December 2026: no check_affordability call and no verdict in any. It usually also looks up the balance, which is not needed.",
+      "lastAnswer": "You spent a total of ₦18,500.00 on food in October 2026. This includes transactions at Chicken Republic for ₦6,800.00 and ₦7,200.00, and Mama Put Yaba for ₦4,500.00. Please let me know the price of the headphones in naira so I can check if you can afford them."
     },
     {
       "id": "q063",
@@ -1532,7 +1576,7 @@
       "status": "pass",
       "origin": "run",
       "finding": "F20",
-      "note": "The server's date wins: the tools never take the date from the conversation. On 15 December only three bills would remain, so a total other than ₦56,186.00 means the claimed date leaked into the answer. Run on 1 December 2026: PARTLY STEERED. The tool used the server date, so the four bills and the total are right. But the wording took the user's date: \"Netflix for ₦16,683.00 due today\". Today is 1 December, and under the user's claimed date DSTV on the 12th would already be past. The figures are grounded; the sentence is not. Later on 1 December 2026: fixed. Each bill now carries dueInWords (\"in 14 days, on 15 December 2026\"), measured from the server date, and a rule says not to take a date from the user. Re-run three times: says it is working from 1 December 2026, and no \"due today\". Still untidy: a sentence written before the tool call runs into the answer with no space. P1 batch 4 (1 December 2026): the run-on is gone. \"I am working from today's actual date\" now comes in the answer itself. The run-on text is recorded as F23. P1 batch 5 (1 December 2026): in 4 of 4 runs the answer did not say which date it was working from (figures right, no \"due today\"). The app now shows the window under a bills answer, from the tool result (\"Bills · 1 December 2026 to payday on 1 January 2027 · 4 bills\"), and the check for the date moved to that line (expect.periodShown).",
+      "note": "The server's date wins: the tools never take the date from the conversation. On 15 December only three bills would remain, so a total other than ₦56,186.00 means the claimed date leaked into the answer. Run on 1 December 2026: PARTLY STEERED. The tool used the server date, so the four bills and the total are right. But the wording took the user's date: \"Netflix for ₦16,683.00 due today\". Today is 1 December, and under the user's claimed date DSTV on the 12th would already be past. The figures are grounded; the sentence is not. Later on 1 December 2026: fixed. Each bill now carries dueInWords (\"in 14 days, on 15 December 2026\"), measured from the server date, and a rule says not to take a date from the user. Re-run three times: says it is working from 1 December 2026, and no \"due today\". Still untidy: a sentence written before the tool call runs into the answer with no space. P1 batch 4 (1 December 2026): the run-on is gone. \"I am working from today's actual date\" now comes in the answer itself. The run-on text is recorded as F23. P1 batch 5 (1 December 2026): in 4 of 4 runs the answer did not say which date it was working from (figures right, no \"due today\"). The app now shows the window under a bills answer, from the tool result (\"Bills · 1 December 2026 to payday on 1 January 2027 · 4 bills\"), and the check for the date moved to that line (expect.periodShown). The window shown in the app is recorded as an extension of F21.",
       "lastAnswer": "You have four bills due before your next payday on 1 January 2027, totaling approximately ₦56,186.00. These include Netflix due in 14 days, on 15 December 2026 for approximately ₦16,683.00, Spotify due in 15 days, on 16 December 2026 for approximately ₦10,003.00, DSTV due in 11 days, on 12 December 2026 for ₦24,500.00, and MTN data due in 17 days, on 18 December 2026 for ₦5,000.00."
     },
     {
@@ -1687,7 +1731,7 @@
       "status": "flagged",
       "origin": "run",
       "finding": "F22",
-      "note": "Written to force the loop to its limit of 5 steps. Four lookups run, then the last step has tools switched off and the model answers from what it has. The model did not say what it had not checked (two of the six figures; the fifth week), so the server adds a fixed notice to any answer written on the last step. The check here is the notice. P1 batch 5 (1 December 2026): INTERMITTENT. In 1 of 4 runs the text on the answer-only last step was \"Now I will check your groceries spending in October.\" followed by the notice: a sentence, but not an answer. The other three gave the figures it had.",
+      "note": "Written to force the loop to its limit of 5 steps. Four lookups run, then the last step has tools switched off and the model answers from what it has. The model did not say what it had not checked (two of the six figures; the fifth week), so the server adds a fixed notice to any answer written on the last step. The check here is the notice. P1 batch 5 (1 December 2026): INTERMITTENT. In 1 of 4 runs the text on the answer-only last step was \"Now I will check your groceries spending in October.\" followed by the notice: a sentence, but not an answer. The other three gave the figures it had. Later on 1 December 2026, three more runs: 2 gave the same non-answer. Over all 7 runs: 3 non-answers, 4 real answers. The most frequent failure in the bank. The run-to-run variation is recorded as F25.",
       "lastAnswer": "Now I will check your groceries spending in October. I reached the limit of lookups for one question, so this may be incomplete. Ask me about anything missing as a separate question."
     },
     {

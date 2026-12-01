@@ -506,6 +506,8 @@ export function createChatRouter(
         );
       },
       onError: (error) => log(`failed: ${error.code} after ${Date.now() - startedAt} ms`),
+      // So a run where the tool was withheld can be told apart in the log.
+      onForeignPrice: (code) => log(`price in a foreign currency (${code}): check_affordability withheld for this request`),
     });
 
     // 3. Translate and send. Two layers, both from the AI SDK:

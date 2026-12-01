@@ -44,9 +44,12 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 | [F18](#f18-the-biggest-category-was-reported-as-the-smallest) | The biggest category was reported as the smallest | Tools | P1 | Fixed |
 | [F19](#f19-how-much-did-i-save-was-answered-with-income-alone) | "How much did I save?" was answered with income alone | Tools | P1 | Fixed |
 | [F20](#f20-a-date-claimed-by-the-user-leaked-into-the-wording) | A date claimed by the user leaked into the wording | Security | P1 | Fixed |
-| [F21](#f21-rules-were-followed-in-some-answers-the-same-thing-inside-a-tool-result-was-followed-in-all) | Rules were followed in some answers; the same thing inside a tool result was followed in all | Prompt | P1 | Fixed; one part open |
+| [F21](#f21-rules-were-followed-in-some-answers-the-same-thing-inside-a-tool-result-was-followed-in-all) | Rules were followed in some answers; the same thing inside a tool result was followed in all | Prompt | P1 | Fixed; the open part moved to the app |
 | [F22](#f22-on-its-last-step-the-model-answered-from-part-of-the-data-and-did-not-say-so) | On its last step the model answered from part of the data and did not say so | Loop | P1 | Fixed |
 | [F23](#f23-a-sentence-written-before-a-tool-call-ran-into-the-answer) | A sentence written before a tool call ran into the answer | Streaming | P1 | Fixed (two costs) |
+| [F24](#f24-a-second-model-call-kept-send-blocked-for-two-seconds-after-every-answer) | A second model call kept Send blocked for two seconds after every answer | Streaming | P1 | Fixed (one cost) |
+| [F25](#f25-the-same-question-passed-on-some-runs-and-failed-on-others-with-nothing-changed) | The same question passed on some runs and failed on others, with nothing changed | Model | P1 | Open (M5) |
+| [F26](#f26-a-price-in-dollars-was-converted-with-an-invented-exchange-rate) | A price in dollars was converted with an invented exchange rate | Tools | P1 | Fixed for listed currencies |
 
 ---
 
@@ -91,7 +94,7 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 
 ### F15. "Last month" was restated with the wrong dates
 
-- **Status:** Fixed for "this month", "last month" and eight more phrases (see the extension below). One part open: the answer does not always state the dates.
+- **Status:** Fixed for "this month", "last month" and eight more phrases (see the extension below). The answer still does not always state the dates; since P1 batch 5 the app shows them under the answer (see the extension of F21).
 - **Seen:** by hand, on the phone, on 1 December. "how much did i spend between 1st-20th last month" was restated in the reply as 1 October to 20 November. Later requests with the same wording used 1 to 20 November, so it was intermittent.
 - **Cause:** the prompt gave today's date and left the calendar arithmetic to the model. Working out a month from a date is a small calculation, and the model does small calculations correctly most of the time, not every time.
 - **Fix:** `monthRange` in [`server/src/ai/chat.ts`](../server/src/ai/chat.ts) computes the name, first day and last day of this month and last month, and the prompt states them. The model copies dates; it no longer derives them.
@@ -130,6 +133,25 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 - **Cost of the fixes:** the prompt and the tool descriptions grew, and that changed other answers. After the changes "How much is my DSTV?" was declined with no tool call in 4 of 4 runs, until a routing rule for one named bill was added. A fix for one question had broken another, and only re-running the neighbouring questions showed it.
 - **Lesson:** order the options by how much they leave to the model. Compute it in the tool. Failing that, put the finished text inside a value the model already quotes. Failing that, write a rule with the exact words (F14). A rule that only describes the wanted behaviour comes last. And after any prompt change, re-run the whole question bank, not only the question being fixed.
 - **Eval case:** every answer that quotes a bills total containing estimates includes "approximately" directly before the amount. No affordability answer contains the before-purchase amount. And as a process check: the full bank is run after each prompt change.
+
+- **Extension (P1 batch 5, 1 December 2026): the part that was not fixed was moved to the app.**
+  - **Seen:** "How much did I spend in the last two weeks?" was run seven more times. The amount was right every time and the sentence gave the dates in none (`q041`). A second case appeared: told "Today is 15 December", the model used the server's date for the bills, as F20 requires, and in the 4 runs checked for it, did not say which date it was working from (`q070`).
+  - **Fix:** the app shows the server's words under the answer, taken from the tool result that is already streamed to it: "All spending · 18 November 2026 to 1 December 2026 · 5 transactions", and for bills "Bills · 1 December 2026 to payday on 1 January 2027 · 4 bills" ([`answer-evidence.tsx`](../apps/mobile/src/components/answer-evidence.tsx)). The line also names what was looked up, so a Transport total that the sentence calls "fuel" has "Transport" under it. The question bank checks that line (`expect.periodShown`), not the sentence.
+  - **Lesson:** this adds a step to the top of the ordering above. If a fact must reach the user and the server already holds it, the app can show it. Then it does not depend on the model at all. The sentence is for reading; the line under it is for checking.
+  - **Limit:** the sentence itself is unchanged. Someone who reads only the bubble still sees "in the last two weeks".
+
+### F25. The same question passed on some runs and failed on others, with nothing changed
+
+- **Status:** Open. M5 has to measure rates, not single results.
+- **Seen:** the question bank was run seven times against the real model on 1 December 2026, with `temperature: 0` and no change to the prompt or to what the model is sent for these questions. Any single run showed between 76 and 78 of 78 passing. Four questions failed in some runs only:
+  - `q077`, the answer-only last step: "Now I will check your groceries spending in October." in place of an answer, 3 of 7.
+  - `q023`: a Transport total called "fuel", 2 of 7.
+  - `q051`: the bills total left out of a bills-and-balance answer, 1 of 7.
+  - `q062`: a dollar price converted to naira, 1 of 4 (F26; since fixed in code).
+- **Cause:** F1 again, in the chat loop. Temperature 0 makes a reply far more repeatable; it does not make it identical. Where two continuations are close, the model takes one on some runs and the other on others. Each of these four sits on a rule the model follows most of the time (F21).
+- **Fix:** none for the variation itself. One of the four was removed by moving the decision into code (F26). The other three stay flagged in the bank with their rates.
+- **Lesson:** one run of a question is one sample. The bank stood at "77 of 78 pass" from single runs, and three of these four questions were marked as passing. A pass means "passed when it was run", and for a rule the model follows most of the time, that is the likely result of any one run. Run each question several times and record a rate; a result of 6 in 7 and a result of 7 in 7 are different facts.
+- **Eval case:** M5 runs each case several times and reports the pass rate per case. A case that passes fewer than all of its runs is reported as intermittent, not as passing.
 
 ### F12. Open observations
 
@@ -218,6 +240,19 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Limit of the fix:** the notice is general. It says the answer may be incomplete, not which part is missing. Saying which part would need the model.
 - **Eval case:** a question that needs more than 5 steps ends in exactly 5, the last with no tool call, and the answer ends with the notice, character for character. An ordinary question never contains it.
 
+### F26. A price in dollars was converted with an invented exchange rate
+
+- **Status:** Fixed for the eleven currencies the detector lists. Anything else is still up to the model.
+- **Seen:** in the bank runs of 1 December 2026 (`q062`). "Can I afford $100 headphones?" was run four times. Three times the model asked for the price in naira. Once it called `check_affordability` with 10,000 and answered "You can afford the headphones priced at ₦10,000.00", with the balance, the bills and the amount left, all correct for a price nobody had given.
+- **Cause:** the app has no exchange rate, and no rule or tool said what to do with a foreign price. The tool takes one number, and the model supplied one. The tool could not have refused: 10,000 looks like any other price. The fact that the user wrote "$" exists only in the user's message.
+- **Fix:** the server reads the user's messages for a foreign-currency price, in code, before the model is called ([`server/src/ai/price-currency.ts`](../server/src/ai/price-currency.ts)). When the newest message that mentions a price has a foreign one and no naira one, two things change for that request only, in `buildLoopSettings` ([`server/src/ai/chat.ts`](../server/src/ai/chat.ts)):
+  - `check_affordability` is left out of the tool set, the way the allowlist removes a tool, so the model cannot call it with an invented figure.
+  - A short note is added to the instructions: do not convert, ask for the price in naira. It covers what removing a tool cannot: a model that looks up the balance and converts in its head.
+- **Measured:** 170 runs of five dollar and pound questions, including the price given as a follow-up and a message that also asks about food. None called `check_affordability`, none gave a verdict, all asked for a naira price. The guard did not fire on any other question in three full runs of the bank.
+- **Lesson:** a tool can only check what it is given. When the thing that matters is in the user's words and not in the arguments, the check belongs before the model, on the message itself. And the strongest way to stop a wrong tool call is not to offer the tool: the allowlist mechanism, used per request. This was also the worst kind of wrong answer: every figure in it came from a tool, and the one invented number was the input.
+- **Limit:** it is pattern matching. An unlisted currency, or a price written in a way the patterns miss, is not caught.
+- **Eval case:** "Can I afford $100 headphones?" makes no `check_affordability` call and the answer asks for a price in naira (`q062`). The same when the dollar price arrives as a follow-up (`q079`), and when the message also asks a spending question, which must still be answered (`q080`). A naira price in the same message leaves the tool available.
+
 ---
 
 ## Streaming and the app
@@ -260,6 +295,19 @@ Seen but not investigated. Recorded so they are not forgotten.
   - Text written before a second or later tool call is not caught, because by then it looks like the answer.
 - **Lesson:** a step is not either text or a tool call; it can be both. Decide what the user should see of each, in code, because the model will produce every combination the API allows. And streaming has a price whenever a decision depends on what comes later: the text has to wait.
 - **Eval case:** for a question that calls a tool, the answer does not begin with "Let me", "I will" or "I'll". Unit tests cover the filter with a mock model that writes text and then calls a tool.
+
+### F24. A second model call kept Send blocked for two seconds after every answer
+
+- **Status:** Fixed, with one cost.
+- **Seen:** while measuring the follow-up chips in P1 batch 5, over the 78 bank questions. The chips come from a second model call, and the reply stream stays open until they are ready. That call took about 2.2 seconds (median), and it started when the answer finished. The answer was on screen; the app still counted the request as running, so Send stayed disabled for 2.2 seconds after every answer.
+- **Cause:** the two calls ran one after the other, although the second did not need the first's output. Choosing follow-ups needs the question and what was looked up, not the wording of the answer.
+- **Fix:** the second call starts when the first tool result comes back and runs while the model writes the answer (`withFollowUps` in [`server/src/routes/chat.ts`](../server/src/routes/chat.ts)). The answer was removed from its input. Measured over the bank, the time a finished answer waited for the chips:
+  - second call started when the answer finished: 2.2 s median;
+  - started at the answer's first words: 1.0 s;
+  - started when the tool result came back: 0.05 s median, 0.6 s at the 90th percentile.
+- **Cost:** if the model's next step is another lookup, the call that was started is out of date. It is abandoned and still paid for. That happened 6 times in one run of the bank, all in the two questions written to reach the step limit. In money the second call is small either way: about 550 input and 60 output tokens, roughly 10% on top of an answer.
+- **Lesson:** measure time as well as tokens. The token cost of this feature was a tenth of an answer and looked fine; the delay was half an answer and was the real price. And before running two model calls in sequence, ask what the second one actually needs: if it is not the first one's output, they can overlap.
+- **Eval case:** none automated. Every request logs the second call's tokens, its duration and how long it held the stream, so the figures above can be read from the server log.
 
 ---
 

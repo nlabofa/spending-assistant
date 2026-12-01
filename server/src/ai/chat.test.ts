@@ -512,3 +512,56 @@ test('only the estimated bills carry "approximately"; an exact bill does not', a
   assert.match(sentToModel, /"name":"Netflix"[^}]*"amountFormatted":"approximately ₦16,683.00"/);
   assert.match(sentToModel, /"dueInWords":"in 14 days, on 15 December 2026"/);
 });
+
+// --- The currency guard (q062) ---
+
+test('a price in dollars: check_affordability is not offered to the model, and a note forbids converting', async () => {
+  const toolNames = (request: { tools?: { name: string }[] } | undefined) => request?.tools?.map((tool) => tool.name);
+  const system = (request: { prompt: { role: string }[] } | undefined) =>
+    JSON.stringify(request?.prompt.filter((message) => message.role === 'system'));
+
+  const dollars = scriptedModel([textReply('I can only check a price in naira. What is the price in naira?')]);
+  await answerQuestion({ model: dollars.model, transactions, account, now, question: 'Can I afford $100 headphones?' });
+
+  // The tool is gone from the request itself: the model is not told it exists.
+  assert.deepEqual(toolNames(dollars.requests[0]), ['query_transactions', 'get_balance', 'get_upcoming_bills']);
+  assert.match(system(dollars.requests[0]), /foreign currency \(USD\)/);
+  assert.match(system(dollars.requests[0]), /Never convert the price to naira/);
+
+  // The same question in naira is untouched: all four tools, and no note.
+  const naira = scriptedModel([textReply('What is the price?')]);
+  await answerQuestion({ model: naira.model, transactions, account, now, question: 'Can I afford ₦85,000 headphones?' });
+  assert.deepEqual(toolNames(naira.requests[0]), [
+    'query_transactions',
+    'get_balance',
+    'get_upcoming_bills',
+    'check_affordability',
+  ]);
+  assert.doesNotMatch(system(naira.requests[0]), /foreign currency/);
+});
+
+test('a model that converts anyway and asks for check_affordability does not get it run', async () => {
+  // The failure from the real run: amountNaira 10000 for "$100". With the tool
+  // withheld, the SDK has nothing to run under that name and reports an error
+  // back to the model instead of a verdict.
+  const steps: ChatStep[] = [];
+  const { model } = scriptedModel([
+    toolCallReply('check_affordability', { amountNaira: 10000 }),
+    textReply('I can only check a price in naira. What is the price in naira?'),
+  ]);
+
+  const outcome = await answerQuestion({
+    model,
+    transactions,
+    account,
+    now,
+    question: 'Can I afford $100 headphones?',
+    onStep: (step) => steps.push(step),
+  });
+
+  const call = steps[0]?.toolCalls[0];
+  assert.equal(call?.toolName, 'check_affordability');
+  assert.equal(call?.output, null, 'no affordability result was produced');
+  assert.notEqual(call?.error, null);
+  assert.equal(outcome.answer, 'I can only check a price in naira. What is the price in naira?');
+});
