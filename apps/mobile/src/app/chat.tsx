@@ -23,9 +23,10 @@ import { useTheme } from '@/hooks/use-theme';
 import { describeChatError } from '@/lib/chat-error';
 import { chatTransport } from '@/lib/chat-transport';
 
-// One question per kind of tool: spending (M3), affordability and bills (P1).
+// One question per kind of tool: a ranking across categories (the general
+// query), affordability, and bills (all P1).
 const SUGGESTED_PROMPTS = [
-  'How much did I spend on food in October?',
+  'What did I spend the most on last month?',
   'Can I afford ₦85,000 shoes before payday?',
   'What bills are due before payday?',
 ];

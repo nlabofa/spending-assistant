@@ -13,18 +13,30 @@ import type { ChatStep } from '@spending-assistant/shared';
 
 import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
-import { answerQuestion, formatChatStep, MAX_STEPS, NO_ANSWER_FALLBACK } from './chat';
+import { answerQuestion, buildChatInstructions, formatChatStep, MAX_STEPS, monthRange, NO_ANSWER_FALLBACK } from './chat';
 import { scriptedModel, textReply, toolCallReply } from './mock-model';
 
 const transactions = loadTransactions();
 const account = loadAccount();
 const now = new Date('2026-11-29T10:00:00Z');
 
-const foodInOctober = { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' };
+// The arguments a model sends for "food in October". Strict mode means every
+// field is present; the filters that do not apply are null.
+const foodInOctober = {
+  direction: null,
+  from: '2026-10-01',
+  to: '2026-10-31',
+  category: 'food_dining',
+  merchant: null,
+  minAmountNaira: null,
+  groupBy: null,
+  measure: 'sum',
+  limit: null,
+};
 
 test('two steps: the model calls the tool, then answers from its result', async () => {
   const { model, requests } = scriptedModel([
-    toolCallReply('get_spending', foodInOctober),
+    toolCallReply('query_transactions', foodInOctober),
     textReply('You spent ₦18,500.00 on food in October.'),
   ]);
 
@@ -37,7 +49,10 @@ test('two steps: the model calls the tool, then answers from its result', async 
   // Our code ran the tool, and the number is the one from the fixtures.
   assert.equal(outcome.toolCalls.length, 1);
   assert.deepEqual(outcome.toolCalls[0]?.input, foodInOctober);
-  assert.equal((outcome.toolCalls[0]?.output as { totalKobo: number }).totalKobo, 1_850_000);
+  assert.equal(
+    (outcome.toolCalls[0]?.output as { overall: { totalKobo: number } }).overall.totalKobo,
+    1_850_000,
+  );
 
   // The second request carries the whole conversation so far: the model is
   // stateless, so the tool call and its result have to be sent back to it.
@@ -53,7 +68,9 @@ test('only allowlisted tools are described to the model', async () => {
 
   assert.deepEqual(
     requests[0]?.tools?.map((tool) => tool.name),
-    ['get_spending', 'get_balance', 'get_upcoming_bills', 'check_affordability'],
+    // get_spending is still defined in createTools() but is not on the allowlist,
+    // so it is not in this list: the model is never told it exists.
+    ['query_transactions', 'get_balance', 'get_upcoming_bills', 'check_affordability'],
   );
 });
 
@@ -74,7 +91,7 @@ test('a tool name that is not on the allowlist is refused, not run', async () =>
 
 test('arguments that fail the schema never reach our function', async () => {
   const { model } = scriptedModel([
-    toolCallReply('get_spending', { category: 'food', from: 'October', to: 'soon' }),
+    toolCallReply('query_transactions', { ...foodInOctober, category: 'food', from: 'October', to: 'soon' }),
     textReply('Let me try again.'),
   ]);
 
@@ -86,7 +103,7 @@ test('arguments that fail the schema never reach our function', async () => {
 
 test('a model that never stops calling tools is cut off at MAX_STEPS', async () => {
   // The same tool call forever: the mock repeats its last reply.
-  const { model, requests } = scriptedModel([toolCallReply('get_spending', foodInOctober)]);
+  const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober)]);
 
   const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
 
@@ -98,7 +115,7 @@ test('a model that never stops calling tools is cut off at MAX_STEPS', async () 
 
 test('every step is reported as it finishes, with tool, arguments, result and tokens', async () => {
   const { model } = scriptedModel([
-    toolCallReply('get_spending', foodInOctober),
+    toolCallReply('query_transactions', foodInOctober),
     textReply('You spent ₦18,500.00 on food in October.'),
   ]);
 
@@ -127,7 +144,7 @@ test('every step is reported as it finishes, with tool, arguments, result and to
 
   const lines = seen.flatMap(formatChatStep);
   assert.equal(lines[0], 'step 1 (tool-calls) 10 in / 5 out tokens');
-  assert.match(lines[1] ?? '', /^ {2}get_spending\(\{"category":"food_dining".*\) -> \{.*"totalFormatted":"₦18,500.00"/);
+  assert.match(lines[1] ?? '', /^ {2}query_transactions\(\{.*"category":"food_dining".*\) -> \{.*"totalFormatted":"₦18,500.00"/);
   assert.equal(lines[2], 'step 2 (stop) 10 in / 5 out tokens');
   assert.match(lines[3] ?? '', /^ {2}text: "You spent/);
 });
@@ -223,4 +240,64 @@ test('the model is never sent kobo figures, only the formatted amounts', async (
 
   // Our own code (the step log, the response, the app) still gets the integers.
   assert.equal((outcome.toolCalls[0]?.output as { shortfallKobo: number }).shortfallKobo, 4_467_000);
+});
+
+// --- P1 batch 3: the general query replaces get_spending ---
+
+test('get_spending is defined in code but off the allowlist, so a call to it is refused', async () => {
+  // The M3 tool still exists in createTools(). A model that remembers it from
+  // an earlier turn (or is told about it in a memo) gets an error, not a result.
+  const { model } = scriptedModel([
+    toolCallReply('get_spending', { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' }),
+    textReply('ok'),
+  ]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
+
+  assert.equal(outcome.toolCalls[0]?.output, null);
+  assert.match(outcome.toolCalls[0]?.error ?? '', /unavailable tool/);
+});
+
+test('a "biggest category" question is one tool call, not one per category', async () => {
+  // The question that used to end in a cut-off reply (finding F5).
+  const { model, requests } = scriptedModel([
+    toolCallReply('query_transactions', {
+      ...foodInOctober,
+      category: null,
+      groupBy: 'category',
+      limit: 1,
+    }),
+    textReply('Transfers out, at ₦150,000.00.'),
+  ]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'biggest category in October?', now });
+
+  assert.equal(outcome.stepCount, 2);
+  assert.equal(outcome.toolCalls.length, 1);
+  const output = outcome.toolCalls[0]?.output as { groups: { label: string; totalFormatted: string }[] };
+  assert.deepEqual(output.groups.map((group) => [group.label, group.totalFormatted]), [['Transfers out', '₦150,000.00']]);
+
+  // And the ranking reaches the model without any kobo figure in it.
+  const sentToModel = JSON.stringify(requests[1]?.prompt.filter((message) => message.role === 'tool'));
+  assert.match(sentToModel, /Transfers out/);
+  assert.doesNotMatch(sentToModel, /Kobo/);
+});
+
+test('"this month" and "last month" are worked out in code', () => {
+  assert.deepEqual(monthRange('2026-12-01', 0), { name: 'December 2026', from: '2026-12-01', to: '2026-12-31' });
+  assert.deepEqual(monthRange('2026-12-01', -1), { name: 'November 2026', from: '2026-11-01', to: '2026-11-30' });
+  // Back across the year end.
+  assert.deepEqual(monthRange('2027-01-15', -1), { name: 'December 2026', from: '2026-12-01', to: '2026-12-31' });
+  // February, in an ordinary year and a leap year.
+  assert.equal(monthRange('2027-03-31', -1).to, '2027-02-28');
+  assert.equal(monthRange('2028-03-31', -1).to, '2028-02-29');
+});
+
+test('the prompt states those dates, so the model copies them', () => {
+  const prompt = buildChatInstructions('2026-12-01', '2026-10-01', '2026-11-26');
+
+  assert.match(prompt, /"Last month" is November 2026: 2026-11-01 to 2026-11-30/);
+  assert.match(prompt, /"This month" is December 2026: 2026-12-01 to 2026-12-31/);
+  // The rule that made the model refuse totals across categories is gone.
+  assert.doesNotMatch(prompt, /one category at a time/);
 });

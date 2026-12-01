@@ -20,6 +20,7 @@ import {
   getBalance,
   getUpcomingBills,
 } from '../tools/account';
+import { QueryTransactionsInputSchema, queryTransactions } from '../tools/query';
 import { GetSpendingInputSchema, getSpending } from '../tools/spending';
 
 /**
@@ -62,6 +63,33 @@ export function withoutKobo(value: unknown): JSONValue {
  */
 const forModel = ({ output }: { output: unknown }) => ({ type: 'json' as const, value: withoutKobo(output) });
 
+/**
+ * query_transactions' own version of forModel: also drops the "largest single
+ * transaction" figures unless the question was about the largest (measure max).
+ *
+ * Found on a real run: with largestFormatted present in every result, the
+ * model appended "the largest single transaction was ₦7,200.00" to answers
+ * nobody had asked it for. Same lesson as the kobo fields: what the model can
+ * see, it will use. So it is shown only what the question needs.
+ */
+const queryForModel = ({ input, output }: { input: { measure: string }; output: unknown }) => ({
+  type: 'json' as const,
+  value: input.measure === 'max' ? withoutKobo(output) : withoutKeys(withoutKobo(output), ['largestFormatted']),
+});
+
+/** A copy of a JSON value with the named keys removed, at any depth. */
+function withoutKeys(value: JSONValue, keys: readonly string[]): JSONValue {
+  if (Array.isArray(value)) return value.map((inner) => withoutKeys(inner, keys));
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => !keys.includes(key))
+        .map(([key, inner]) => [key, withoutKeys(inner as JSONValue, keys)]),
+    );
+  }
+  return value;
+}
+
 /** Everything the tools read. Passed in, never imported, so tests can supply their own. */
 export type ToolData = {
   transactions: readonly Transaction[];
@@ -84,6 +112,13 @@ export type ToolData = {
  */
 export function createTools({ transactions, account, today }: ToolData) {
   return {
+    // The M3 tool. Still defined, no longer on the allowlist below: since P1
+    // query_transactions answers everything it did, and two tools that overlap
+    // give the model a choice it can get wrong. It is a live example of
+    // "defined in code" not meaning "allowed for the model": the filter in
+    // ai/chat.ts removes it before any request is built. The learning scripts
+    // in server/scripts still use its schema and function.
+    //
     // The object key is the tool's name as the model sees it. snake_case is the
     // convention models are most used to in function names.
     get_spending: tool({
@@ -111,6 +146,27 @@ export function createTools({ transactions, account, today }: ToolData) {
       // "tool result" for its next step.
       execute: async (input) => getSpending(transactions, input),
       toModelOutput: forModel,
+    }),
+
+    // --- P1: the general query, which replaced get_spending on the allowlist ---
+    //
+    // The description has more work to do than get_spending's did: the model
+    // now chooses settings, so it is told what each kind of question maps to.
+    // The examples are the questions that failed with the one-category tool.
+    query_transactions: tool({
+      description: [
+        "Answers questions about the user's transactions by filtering, grouping and ranking them in code.",
+        'Use it for every question about how much was spent or received, how many transactions, which category, month or merchant was biggest, or the largest single transaction.',
+        'Make ONE call per question and let groupBy do the comparing: never call it once per category, month or merchant to compare them yourself.',
+        'Examples: total spending in a period = no category, groupBy null, measure sum. Biggest category = groupBy category, measure sum, limit 1. Month with the most spending = groupBy month. How many Bolt rides = merchant "Bolt", measure count. Largest purchase = measure max, limit 1. How much was I paid = direction credit.',
+        'The result has "applied" (the filters that were used), "overall" (totalFormatted, transactionCount and largestFormatted over everything that matched), "groups" (ranked, biggest first, when groupBy is set) and "transactions" (the rows, when groupBy is null).',
+        'When groupBy is merchant, withoutMerchantName holds the transfers and charges that have no merchant; they are not in the ranking.',
+        'A transactionCount of 0 means nothing matched. If coverage.periodOutsideData is true, the period asked for is outside the dates the data covers.',
+      ].join(' '),
+      inputSchema: QueryTransactionsInputSchema,
+      strict: true,
+      execute: async (input) => queryTransactions(transactions, input),
+      toModelOutput: queryForModel,
     }),
 
     // --- P1: the account tools ---
@@ -184,7 +240,8 @@ export type AssistantTools = ReturnType<typeof createTools>;
  * `satisfies` makes the typecheck fail if a name here is not a real tool.
  */
 export const ALLOWED_TOOL_NAMES = [
-  'get_spending',
+  // P1. Replaced 'get_spending', which is still defined but no longer listed.
+  'query_transactions',
   // P1. All three are read-only: none of them moves money or changes anything.
   'get_balance',
   'get_upcoming_bills',

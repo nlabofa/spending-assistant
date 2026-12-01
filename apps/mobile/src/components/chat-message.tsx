@@ -53,16 +53,15 @@ const TOOL_STATUS: Record<
   string,
   { running: (input: unknown) => string; done: (input: unknown, output: unknown) => string }
 > = {
-  get_spending: {
-    running: (input) => {
-      const subject = spendingSubject(input);
-      return subject === null ? 'Checking your transactions…' : `Checking ${subject}…`;
-    },
+  query_transactions: {
+    running: (input) => `Checking ${querySubject(input)}…`,
     done: (input, output) => {
-      const subject = spendingSubject(input);
-      const n = numberField(output, 'transactionCount');
+      // `overall` is an object inside the result, so it is read in two steps.
+      const overall =
+        typeof output === 'object' && output !== null && 'overall' in output ? output.overall : null;
+      const n = numberField(overall, 'transactionCount');
       const counted = n === null ? '' : ` · ${plural(n, 'transaction')}`;
-      return subject === null ? `Checked your transactions${counted}` : `Checked ${subject}${counted}`;
+      return `Checked ${querySubject(input)}${counted}`;
     },
   },
   get_balance: {
@@ -95,13 +94,45 @@ const TOOL_STATUS: Record<
   },
 };
 
-/** "Food & dining, 1–31 Oct 2026", from get_spending's arguments. */
-function spendingSubject(input: unknown): string | null {
+/**
+ * What a query looked at, from its arguments, e.g.
+ *
+ *   "Food & dining, 1–20 Nov 2026"
+ *   "all spending by category, 1–31 Oct 2026"
+ *   "Bolt, all dates"
+ *   "money in, 1–31 Oct 2026"
+ *
+ * This line is how the user can catch a wrong reading of their question: the
+ * wrong month, a merchant that was not applied, credits counted as spending.
+ */
+function querySubject(input: unknown): string {
   const category = stringField(input, 'category');
+  const merchant = stringField(input, 'merchant');
+  const groupBy = stringField(input, 'groupBy');
   const from = stringField(input, 'from');
   const to = stringField(input, 'to');
-  if (category === null || from === null || to === null || !(category in CATEGORY_LABELS)) return null;
-  return `${CATEGORY_LABELS[category as Category]}, ${formatDateRange(from, to)}`;
+  const moneyIn = stringField(input, 'direction') === 'credit';
+
+  // The most specific filter names the subject.
+  const what =
+    merchant ??
+    (category !== null && category in CATEGORY_LABELS
+      ? CATEGORY_LABELS[category as Category]
+      : moneyIn
+        ? 'money in'
+        : 'all spending');
+  const grouped = groupBy === null ? what : `${what} by ${groupBy}`;
+
+  const when =
+    from !== null && to !== null
+      ? formatDateRange(from, to)
+      : from !== null
+        ? `from ${formatShortDate(from)}`
+        : to !== null
+          ? `up to ${formatShortDate(to)}`
+          : 'all dates';
+
+  return `${grouped}, ${when}`;
 }
 
 /**

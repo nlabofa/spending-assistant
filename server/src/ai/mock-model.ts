@@ -33,7 +33,7 @@ export const toolCallReply = (toolName: string, input: unknown) => ({
  */
 export const cutOffReply = () => ({
   content: [
-    { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'get_spending', input: '{"category":' },
+    { type: 'tool-call' as const, toolCallId: 'call_1', toolName: 'query_transactions', input: '{"category":' },
   ],
   finishReason: { unified: 'length' as const, raw: undefined },
   usage,

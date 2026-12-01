@@ -23,6 +23,19 @@ import { createChatRouter } from './chat';
 const transactions = loadTransactions();
 const account = loadAccount();
 
+// The arguments a model sends for "food in October" (every field present, as strict mode requires).
+const foodInOctober = {
+  direction: null,
+  from: '2026-10-01',
+  to: '2026-10-31',
+  category: 'food_dining',
+  merchant: null,
+  minAmountNaira: null,
+  groupBy: null,
+  measure: 'sum',
+  limit: null,
+};
+
 /** Mounts the router, sends one POST, and shuts the server down again. */
 async function post(path: string, model: LanguageModel | null, body: unknown) {
   const app = express();
@@ -65,7 +78,7 @@ function parseSse(body: string): { type: string; [key: string]: unknown }[] {
 
 test('200: returns the answer and the steps behind it', async () => {
   const { model } = scriptedModel([
-    toolCallReply('get_spending', { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' }),
+    toolCallReply('query_transactions', foodInOctober),
     textReply('You spent ₦18,500.00 on food in October.'),
   ]);
 
@@ -77,9 +90,9 @@ test('200: returns the answer and the steps behind it', async () => {
   assert.equal(body.answer, 'You spent ₦18,500.00 on food in October.');
   assert.equal(body.hitStepLimit, false);
   assert.equal(body.steps.length, 2);
-  assert.equal(body.steps[0]?.toolCalls[0]?.toolName, 'get_spending');
+  assert.equal(body.steps[0]?.toolCalls[0]?.toolName, 'query_transactions');
   assert.equal(
-    (body.steps[0]?.toolCalls[0]?.output as { totalFormatted: string }).totalFormatted,
+    (body.steps[0]?.toolCalls[0]?.output as { overall: { totalFormatted: string } }).overall.totalFormatted,
     '₦18,500.00',
   );
 });
@@ -103,7 +116,7 @@ test('503: no model configured', async () => {
 
 test('stream 200: tool chunks first, then the answer in pieces, as server-sent events', async () => {
   const { model } = scriptedModel([
-    toolCallReply('get_spending', { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' }),
+    toolCallReply('query_transactions', foodInOctober),
     textReply('You spent ₦18,500.00 on food in October.'),
   ]);
 
@@ -125,8 +138,8 @@ test('stream 200: tool chunks first, then the answer in pieces, as server-sent e
   const firstText = types.indexOf('text-delta');
   assert.ok(toolInput !== -1 && toolInput < toolOutput && toolOutput < firstText, types.join(','));
 
-  const output = chunks[toolOutput]?.output as { totalFormatted: string };
-  assert.equal(output.totalFormatted, '₦18,500.00');
+  const output = chunks[toolOutput]?.output as { overall: { totalFormatted: string } };
+  assert.equal(output.overall.totalFormatted, '₦18,500.00');
 
   // The answer came in several pieces that join back into the full sentence.
   const deltas = chunks.filter((chunk) => chunk.type === 'text-delta').map((chunk) => chunk.delta);
@@ -211,7 +224,7 @@ test('stream: a reply cut off at the output cap still ends with a sentence for t
 
 test('stream: hitting the step limit also ends with the fallback sentence', async () => {
   const { model } = scriptedModel([
-    toolCallReply('get_spending', { category: 'food_dining', from: '2026-10-01', to: '2026-10-31' }),
+    toolCallReply('query_transactions', foodInOctober),
   ]);
 
   const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });

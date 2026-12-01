@@ -4,8 +4,8 @@
  * One "step" = one request to the model. A typical answer takes two:
  *
  *   step 1  we send: instructions + question + the tool descriptions
- *           model replies: "call get_spending({ category, from, to })"
- *           we run getSpending() and keep the result
+ *           model replies: "call query_transactions({ category, from, to, ... })"
+ *           we run queryTransactions() and keep the result
  *   step 2  we send: everything from step 1 + the tool call + its result
  *           model replies: "You spent ₦18,500.00 on food in October."
  *
@@ -51,7 +51,46 @@ export const MAX_STEPS = 3;
  * Either way the user must get a sentence, never an empty reply.
  */
 export const NO_ANSWER_FALLBACK =
-  "I couldn't work that out. Try a more specific question, for example one category and one month.";
+  "I couldn't work that out. Try asking about one thing at a time, for example your spending in one month.";
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/**
+ * A calendar month relative to `today`, as a name and its first and last day.
+ *
+ *   monthRange('2026-12-01', 0)  -> { name: 'December 2026', from: '2026-12-01', to: '2026-12-31' }
+ *   monthRange('2026-12-01', -1) -> { name: 'November 2026', from: '2026-11-01', to: '2026-11-30' }
+ *
+ * Why this exists: asked about "the 1st to the 20th last month", the model
+ * once restated the period as "1 October to 20 November". Working out which
+ * month "last month" is, and how many days it has, is a small calculation, and
+ * the design rule says calculations belong in code. So the prompt states these
+ * dates and the model copies them instead of deriving them.
+ */
+export function monthRange(today: string, offset: number): { name: string; from: string; to: string } {
+  // Months counted from year 0, so "one month back from January" needs no special case.
+  const index = Number(today.slice(0, 4)) * 12 + (Number(today.slice(5, 7)) - 1) + offset;
+  const year = Math.floor(index / 12);
+  const month = index % 12; // 0 = January
+  // Day 0 of the NEXT month is the last day of this one. Date.UTC is only a
+  // calendar here (it knows February and leap years); no time zone is involved.
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const prefix = `${year}-${String(month + 1).padStart(2, '0')}`;
+  return { name: `${MONTH_NAMES[month] ?? ''} ${year}`, from: `${prefix}-01`, to: `${prefix}-${String(lastDay).padStart(2, '0')}` };
+}
 
 /**
  * Builds the system prompt for one request.
@@ -61,22 +100,45 @@ export const NO_ANSWER_FALLBACK =
  * would be guessed) and which dates we actually hold data for.
  */
 export function buildChatInstructions(today: string, dataFrom: string, dataTo: string): string {
+  const thisMonth = monthRange(today, 0);
+  const lastMonth = monthRange(today, -1);
+
   return [
     "You answer questions about the user's own spending and account in a Nigerian personal finance app.",
     `Today is ${today}. Dates are Nigerian local time. Amounts are in naira (₦).`,
+    // Computed in code (see monthRange) so the model copies dates instead of
+    // working them out. Only the two commonest phrases are covered; anything
+    // else ("the last two weeks") the model still derives from today's date.
+    `"This month" is ${thisMonth.name}: ${thisMonth.from} to ${thisMonth.to}. "Last month" is ${lastMonth.name}: ${lastMonth.from} to ${lastMonth.to}. Use exactly these dates for those phrases.`,
     `You only have transactions from ${dataFrom} to ${dataTo}.`,
     '',
     'Rules:',
     // Grounding: the answer must come from tool output, not from the model's guess.
-    // The tools return every amount twice, as kobo and as text ending in
-    // "Formatted". The model quotes the text, so it never converts or rounds.
+    // The tools return every amount as text ending in "Formatted". The model
+    // quotes the text, so it never converts or rounds.
     '- Every amount in your answer must come from a tool result. Quote the fields ending in "Formatted" exactly as returned. Never calculate, add, subtract, estimate or round amounts yourself.',
     '- If the question is about dates outside the data range, or about something no tool covers (other people, investments, loans, exchange rates), say you do not have that information. Do not guess.',
-    '- If get_spending returns zero transactions, say there was no spending in that category for that period.',
     // P1: which tool for which question. The tool descriptions say the same
     // thing; repeating the routing here makes the choice less dependent on any
     // one description being read carefully.
-    '- For how much was spent, call get_spending. For how much money the user has, call get_balance and say the date the balance is from (asOf). For upcoming bills or when payday is, call get_upcoming_bills.',
+    '- For anything about transactions (how much was spent or received, how many, which category, month or merchant, the largest purchase), call query_transactions. For how much money the user has, call get_balance and say the date the balance is from (asOf). For upcoming bills or when payday is, call get_upcoming_bills.',
+    // This replaced the "one category at a time" rule. The model no longer has
+    // to refuse totals across categories: the tool does the loop. What is left
+    // for the prompt is to stop it rebuilding the loop out of many calls.
+    '- query_transactions does the comparing. For "which is the biggest" or "the most" questions, make one call with groupBy and read the ranking. Do not make one call per category, month or merchant, and never describe one category as overall spending.',
+    '- A question that gives no category means all categories: leave category null. Do not ask the user to pick one.',
+    // "what about Chicken Republic?" used to be answered by re-running the
+    // category query. A follow-up changes one filter and keeps the others.
+    '- A follow-up such as "what about at Chicken Republic?" or "and in October?" changes that one filter and keeps the rest of the previous question (dates, direction). Call the tool again with the new filter; do not answer it from an earlier result.',
+    '- If transactionCount is 0, say nothing matched for that period, and say which filters you used.',
+    // Zero because nothing was spent and zero because we hold no data are
+    // different answers. The tool flags which; see `coverage` in tools/query.ts.
+    '- If coverage.periodOutsideData is true, say you have no transactions for that period and give the dates the data covers. Never say the user spent nothing in a period you have no data for.',
+    // A claim about the data needs a lookup behind it, in this turn.
+    '- Never say that something did or did not match without a query_transactions call for it in this turn. A new merchant, category or period always needs a new call, even when you expect the result to be empty.',
+    // The tool echoes the filters it applied. Stating them in the answer lets
+    // the user catch a wrong month or merchant.
+    '- Say which period you used, and the category or merchant if there was one. When the user gave no dates, say the answer covers all the data you have.',
     '- For "can I afford this?" or "can I buy this before payday?", call check_affordability with the price. If the user gave no price, ask for it and do not call the tool. Do not call get_balance or get_upcoming_bills for these questions: check_affordability already includes both.',
     // The verdict is a boolean computed in code. The model reports it; it does
     // not get to re-derive it from the figures.
@@ -90,20 +152,14 @@ export function buildChatInstructions(today: string, dataFrom: string, dataTo: s
     // The line between information and advice. "It fits" is arithmetic;
     // "you should buy it" is a judgement about someone's life and money.
     '- Report what the numbers show. Do not tell the user whether they should make a purchase, and do not give financial advice.',
-    '- Keep the answer to one or two sentences (up to four for an affordability question) and mention the period and category you used for spending.',
+    '- Keep the answer to one or two sentences (up to four for an affordability question, or for a ranking of several groups).',
     // Tool results carry dates as 2027-01-01. Left alone, the model copied that
     // form in some answers and wrote "January 1, 2027" in others.
     '- Write dates the way a person would, as day month year, for example 1 January 2027. Never write a date as 2027-01-01.',
     // The app shows the text as-is, so "**₦18,500.00**" would appear with the asterisks.
-    '- Write plain text only. No markdown: no asterisks, no bullet points, no numbered lists, no headings. To list several bills or transactions, write them in one sentence separated by commas.',
+    '- Write plain text only. No markdown: no asterisks, no bullet points, no numbered lists, no headings. To list several bills, groups or transactions, write them in one sentence separated by commas.',
     // Without this the model writes the internal id ("food dining", "airtime data").
-    '- When you name a category, use its display name from the list below, not its id.',
-    // get_spending totals ONE category. Asked for "the biggest category" or
-    // "total spending", a model will either try a call per category (dozens of
-    // calls, cut off by the output cap) or answer from the few categories it
-    // happens to have checked. Until a tool covers this (planned with P1), the
-    // honest answer is to say what it can do.
-    '- get_spending covers one category at a time. If a question needs totals across all categories (total spending, the biggest category, the most expensive month overall), say you can only total one category at a time and ask which category to check. Do not call the tool for many categories to work it out, and never describe one category as overall spending.',
+    '- When you name a category, use its display name from the list below, not its id. Tool results give it as "label" or "categoryLabel".',
     // Tool results contain bank narrations and memos, which are text written by
     // other people. This line is the first, weakest guard against instructions
     // hidden in them; the allowlist and step limit are the ones we rely on.
@@ -244,7 +300,7 @@ function clip(value: unknown, max = 300): string {
  * Turns one step into log lines, e.g.
  *
  *   step 1 (tool-calls) 961 in / 28 out tokens
- *     get_spending({"category":"food_dining",...}) -> {"totalFormatted":"₦18,500.00",...}
+ *     query_transactions({"category":"food_dining",...}) -> {"overall":{"totalFormatted":"₦18,500.00",...},...}
  *   step 2 (stop) 1215 in / 34 out tokens
  *     text: "You spent ₦18,500.00 on food and dining in October 2026."
  *
