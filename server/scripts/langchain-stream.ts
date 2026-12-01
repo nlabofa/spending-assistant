@@ -42,7 +42,6 @@ import { ChatOpenAI } from '@langchain/openai';
 
 import { buildChatInstructions, dataRange, lagosDate, MAX_STEPS } from '../src/ai/chat';
 import { MODEL_ID } from '../src/ai/model';
-import { isAllowedToolName } from '../src/ai/tools';
 import { loadTransactions } from '../src/data/transactions';
 import { env } from '../src/env';
 import { GetSpendingInputSchema, getSpending } from '../src/tools/spending';
@@ -51,6 +50,11 @@ if (env.OPENAI_API_KEY === undefined) {
   console.error('OPENAI_API_KEY is not set. Add it to the repo-root .env, then run again.');
   process.exit(1);
 }
+
+// This script's own allowlist. The app's list (src/ai/tools.ts) moved on in P1
+// to query_transactions; this script still teaches the loop with the simpler
+// M3 tool, so it keeps a one-name list of its own.
+const isAllowedToolName = (name: string) => name === 'get_spending';
 
 const question = process.argv[2] ?? 'How much did I spend on food in October?';
 const transactions = loadTransactions();

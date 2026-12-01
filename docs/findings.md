@@ -30,12 +30,17 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 | [F4](#f4-answers-contained-markdown-and-internal-category-ids) | Answers contained markdown and internal category ids | Prompt | M3 | Fixed (by prompt) |
 | [F5](#f5-a-reply-cut-off-at-the-output-cap-produced-an-empty-answer) | A reply cut off at the output cap produced an empty answer | Loop | M4 | Fixed |
 | [F6](#f6-the-app-showed-thinking-forever) | The app showed "Thinking…" forever | App | M4 | Fixed |
-| [F7](#f7-a-question-about-all-spending-was-answered-from-two-categories) | A question about all spending was answered from two categories | Tools | M4 | Stopgap (P1) |
+| [F7](#f7-a-question-about-all-spending-was-answered-from-two-categories) | A question about all spending was answered from two categories | Tools | M4 | Fixed (P1) |
 | [F8](#f8-the-conversation-history-comes-from-the-client-so-it-can-be-forged) | The conversation history comes from the client, so it can be forged | Security | M4 | By design |
 | [F9](#f9-a-streamed-run-had-no-way-to-report-that-it-ended-without-an-answer) | A streamed run had no way to report that it ended without an answer | Streaming | M4 | Fixed |
 | [F10](#f10-a-test-asserted-how-the-sdk-loops-and-was-wrong) | A test asserted how the SDK loops, and was wrong | Tests | M4 | Fixed; one part unexplained |
 | [F11](#f11-retry-after-a-stopped-question-answers-both-questions) | Retry after a stopped question answers both questions | App | M4 | Open (accepted) |
 | [F12](#f12-open-observations) | Open observations (token counts, latency) | Model | M3 | Unexplained |
+| [F13](#f13-the-model-quoted-a-kobo-field-as-naira) | The model quoted a kobo field as naira | Tools | P1 | Fixed |
+| [F14](#f14-a-rule-to-mention-a-caveat-was-skipped-in-every-answer) | A rule to mention a caveat was skipped in every answer | Prompt | P1 | Fixed (by prompt) |
+| [F15](#f15-last-month-was-restated-with-the-wrong-dates) | "Last month" was restated with the wrong dates | Prompt | P1 | Fixed for two phrases |
+| [F16](#f16-no-data-for-a-period-was-reported-as-nothing-spent) | No data for a period was reported as nothing spent | Tools | P1 | Fixed |
+| [F17](#f17-a-follow-up-was-answered-without-a-tool-call) | A follow-up was answered without a tool call | Model | P1 | Fixed (by prompt) |
 
 ---
 
@@ -67,6 +72,35 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 - **Fix:** two rules in `buildChatInstructions` ([`server/src/ai/chat.ts`](../server/src/ai/chat.ts)): plain text only, and use the display name. The category list in the prompt now carries each display name from `CATEGORY_LABELS`.
 - **Lesson:** the model writes for a generic chat window unless told what the screen can render. Give it the exact words you want shown.
 - **Eval case:** the answer contains no `*` or `#`, and no category id with an underscore removed.
+
+### F14. A rule to mention a caveat was skipped in every answer
+
+- **Status:** Fixed, by prompt. Not yet measured across many questions.
+- **Seen:** by hand, in P1 batch 2. The prompt told the model to mention that an affordability answer counts known recurring bills only, not day-to-day spending before payday. Every real answer gave the verdict and the figures and left the caveat out.
+- **Cause:** "mention that…" leaves the model to decide whether, where and how. With the verdict and the numbers already written, the answer looked finished to it.
+- **Fix:** the rule in `buildChatInstructions` ([`server/src/ai/chat.ts`](../server/src/ai/chat.ts)) now gives the exact sentence and its position: end every affordability answer with "This counts your known recurring bills, not day-to-day spending before payday." It has appeared in every run since.
+- **Lesson:** a rule that says what to convey is a suggestion. A rule that gives the words and the place is something the model can copy, and something a test can check for. When text must appear, write the text.
+- **Still open:** a softer rule of the same kind, saying "approximately" when a bills total includes estimates, is still followed in some runs and not others (`q049` and `q054` in the question bank).
+- **Eval case:** every affordability answer ends with the fixed sentence, character for character.
+
+### F15. "Last month" was restated with the wrong dates
+
+- **Status:** Fixed for "this month" and "last month". Other relative phrases are still worked out by the model.
+- **Seen:** by hand, on the phone, on 1 December. "how much did i spend between 1st-20th last month" was restated in the reply as 1 October to 20 November. Later requests with the same wording used 1 to 20 November, so it was intermittent.
+- **Cause:** the prompt gave today's date and left the calendar arithmetic to the model. Working out a month from a date is a small calculation, and the model does small calculations correctly most of the time, not every time.
+- **Fix:** `monthRange` in [`server/src/ai/chat.ts`](../server/src/ai/chat.ts) computes the name, first day and last day of this month and last month, and the prompt states them. The model copies dates; it no longer derives them.
+- **Lesson:** the design rule for tools applies to the prompt as well. Anything that can be computed should be computed in code and handed over as a fact. "Right most of the time" is the hardest kind of wrong to notice.
+- **Still open:** "last week", "the past 30 days" and "this year" are not computed. They are in the question bank as not yet run.
+- **Eval case:** with the server clock pinned, "last month" questions call the tool with exactly the first and last day of the previous month, and the answer states the same dates.
+
+### F17. A follow-up was answered without a tool call
+
+- **Status:** Fixed, by prompt. A prompt rule lowers the rate; it does not make it impossible.
+- **Seen:** in the server log, in P1 batch 3. After "how much did i spend between 1st-20th last month" and "what about on chicken republic?", the follow-up "on Tantalizers?" was answered "nothing matched" with no tool call in that turn. The answer happened to be true (there are no Tantalizers transactions), but nothing had checked it.
+- **Cause:** the model inferred the answer from the conversation. The earlier result named Chicken Republic only, so it concluded there was nothing else, and answered from context instead of from data.
+- **Fix:** a rule in `buildChatInstructions` ([`server/src/ai/chat.ts`](../server/src/ai/chat.ts)): never say that something did or did not match without a `query_transactions` call for it in this turn; a new merchant, category or period always needs a new call. The re-run called the tool.
+- **Lesson:** a correct answer is not proof of a correct process. An answer with no lookup behind it is a guess, and the only way to tell the two apart is to check the tool calls, not the wording. This is why the log prints every call.
+- **Eval case:** for a follow-up that changes one filter, assert that a tool call happened in that turn with the new filter. Checking the answer text alone would have passed this failure.
 
 ### F12. Open observations
 
@@ -100,14 +134,32 @@ Seen but not investigated. Recorded so they are not forgotten.
 
 ### F7. A question about all spending was answered from two categories
 
-- **Status:** Stopgap. The real fix is a tool change, planned with P1.
+- **Status:** Fixed in P1 by a tool change (`query_transactions`). A prompt stopgap covered M4.
 - **Seen:** by hand. "Month I spent the most?" was answered with October's and November's transport totals and the sentence "October was the month you spent the most overall". The log showed four tool calls, for food and transport only: the two categories already mentioned earlier in the conversation.
 - **Cause:** no tool can total across categories. The model had to choose between dozens of calls (F5) and answering from a subset, and it chose the subset without saying so. The earlier conversation steered which subset.
-- **Fix (stopgap):** a prompt rule: `get_spending` covers one category at a time; for totals across categories, say so and ask which category; never describe one category as overall spending. On the phone both questions now get "I can only total one category at a time…".
-- **Fix (planned, with P1):** a parameterised spending query (optional filters, `groupBy` by category, month or merchant, a measure, top N), not only an optional `category`. Code does the grouping and the comparison; the model picks the settings and reports the result. The reasoning is in [`tool-design.md`](tool-design.md).
+- **Fix (stopgap, M4, since removed):** a prompt rule: `get_spending` covers one category at a time; for totals across categories, say so and ask which category; never describe one category as overall spending. On the phone both questions now get "I can only total one category at a time…".
+- **Fix (built in P1):** `query_transactions` in [`server/src/tools/query.ts`](../server/src/tools/query.ts) replaced `get_spending` on the allowlist. It takes optional filters (direction, dates, category, merchant, minimum amount), a `groupBy` (category, month or merchant), a measure (sum, count or max) and a limit. Code does the grouping, the sum and the ranking; the model picks the settings and reports the result. A question with no category now means all categories, in one call, and the one-category prompt rule is gone. On a real run "Which month did I spend the most?" answered October, ₦354,338.00, from one call grouped by month. The reasoning is in [`tool-design.md`](tool-design.md).
 - **Lesson:** when a question does not fit the tools, a model tends to answer a nearby question it can answer, in a confident voice. A prompt can make it decline; only a tool can make it right. Wrong-but-plausible is worse than a refusal, because nobody notices.
 - **Rule that came out of it:** if answering needs a loop, a sort, a sum or a comparison over data, put it inside a tool. The model should make a small number of decisions (which tool, which arguments) and then explain a result, not orchestrate dozens of calls. Each extra call is another place for it to skip, mis-copy or run out of room. It is now [the design rule for tools](../README.md#the-design-rule-for-tools) in the README.
-- **Eval case:** "Which category did I spend most on?" and "Which month did I spend the most?" must not name a winner unless a tool result supports it. After P1: the named category matches the totals computed in code.
+- **Eval case:** "Which category did I spend most on?" and "Which month did I spend the most?" must not name a winner unless a tool result supports it. Since P1: the named category or month matches the totals computed in code (`q011` to `q013` in the [question bank](../evals/questions.json); `q011` and `q012` have not been re-run since the swap).
+
+### F13. The model quoted a kobo field as naira
+
+- **Status:** Fixed.
+- **Seen:** by hand, in P1 batch 2. "Can I afford a ₦800,000 laptop?" was answered with a shortfall of ₦4,467.00. The real shortfall is ₦44,670.00. The verdict (cannot afford) was right; the figure was wrong by a factor of ten.
+- **Cause:** the tool result carried every amount twice: an integer in kobo for code (`shortfallKobo`) and a formatted string for display (`shortfallFormatted`). The model read the kobo integer and converted it itself, wrongly. The tool had computed the right answer and the model still got it wrong while copying.
+- **Fix:** `withoutKobo` in [`server/src/ai/tools.ts`](../server/src/ai/tools.ts) removes every kobo field from what the model sees, through each tool's `toModelOutput`. Our code and the app still get the full result. A test asserts that no kobo field reaches the model.
+- **Lesson:** what the model can see, it will use. Giving it two forms of the same number gives it a choice, and it will sometimes choose the one that needs arithmetic. Send the model only the form it should repeat.
+- **Eval case:** the ₦800,000 question must contain "₦44,670.00". More generally: every amount in an answer must appear, character for character, in a tool result from that turn.
+
+### F16. No data for a period was reported as nothing spent
+
+- **Status:** Fixed.
+- **Seen:** by hand, in P1 batch 3, on 1 December. "How much have I spent this month?" was answered "you have not spent anything this month". The data ends on 26 November; there is nothing for December at all.
+- **Cause:** the query returned a total of ₦0.00 and a count of 0 for December, which is a true result. But zero has two meanings, "nothing was spent" and "there is nothing to look at", and the result did not say which. The model picked the first.
+- **Fix:** two parts. `queryTransactions` in [`server/src/tools/query.ts`](../server/src/tools/query.ts) returns `coverage`: the first and last date in the data, and `periodOutsideData` when the period asked for lies outside them. A prompt rule says what to do with the flag: say there are no transactions for that period, give the dates the data covers, and never say nothing was spent.
+- **Lesson:** a tool result must separate "zero" from "unknown". If code can tell them apart and does not say so, the model will guess, and it guesses the confident one. This matters more with real bank data, where a sync can be days behind.
+- **Eval case:** with the server clock pinned to December, "this month" must not contain "not spent" or "₦0"; it must give the dates the data covers.
 
 ---
 
