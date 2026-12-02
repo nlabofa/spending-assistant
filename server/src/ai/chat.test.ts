@@ -156,6 +156,30 @@ test('the last allowed step is answer-only: tools are switched off and the model
   assert.equal(outcome.stepCount, MAX_STEPS);
 });
 
+test('a last step that reports no result is replaced by the server\'s summary of the lookups', async () => {
+  // q077: with tools switched off, the model carried on with its plan in words.
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model } = scriptedModel([call, call, call, call, textReply('Now I will check your groceries spending in October.')]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
+
+  // Written by code from the tool result (the same lookup four times, reported once), then the notice.
+  assert.equal(
+    outcome.answer,
+    `Here is what I looked up. Food & dining, 1 October 2026 to 31 October 2026: ₦18,500.00 across 3 transactions. ${LAST_STEP_NOTICE}`,
+  );
+  assert.equal(outcome.lastStepReplaced, true);
+});
+
+test('the check applies to the last step only: an earlier answer with no figure is left alone', async () => {
+  const { model } = scriptedModel([toolCallReply('query_transactions', foodInOctober), textReply('I do not have that information.')]);
+
+  const outcome = await answerQuestion({ model, transactions, account, question: 'q', now });
+
+  assert.equal(outcome.answer, 'I do not have that information.');
+  assert.equal(outcome.lastStepReplaced, false);
+});
+
 test('an ordinary two-step question never reaches the answer-only step', async () => {
   const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober), textReply('₦18,500.00.')]);
 

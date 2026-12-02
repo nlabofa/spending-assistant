@@ -29,6 +29,7 @@ import {
   streamAnswer,
 } from '../ai/chat';
 import type { FollowUpResult, FollowUpSuggester } from '../ai/follow-ups';
+import { lastStepAnswer, type Lookup } from '../ai/last-step';
 import { toModelHistory } from '../ai/history';
 
 /**
@@ -107,6 +108,72 @@ function withoutTextBeforeToolCalls(stream: ReadableStream<UIMessageChunk>): Rea
 
           default:
             break;
+        }
+        controller.enqueue(chunk);
+      },
+      // A stream that ends mid-step (an error) still delivers what was held.
+      flush(controller) {
+        for (const heldChunk of held) controller.enqueue(heldChunk);
+      },
+    }),
+  );
+}
+
+/**
+ * Checks the text of the answer-only last step before it is sent (q077).
+ *
+ * The streamed twin of the check in answerQuestion(). The rule itself is in
+ * ai/last-step.ts: text that does not report every lookup that was made is
+ * dropped, and the server's summary of the lookups is sent in its place.
+ *
+ * A stream cannot take text back once it is on the phone, so the text of the
+ * LAST step only is held here until that step ends, then checked, then sent:
+ * either the model's own chunks, untouched, or the summary as one piece.
+ * The tool results it checks against are collected from the chunks going by.
+ *
+ * The cost: an answer written on the last step appears all at once when it is
+ * complete, not word by word. Only a question that used every lookup step gets
+ * there, and it has already waited through four lookups. Every other answer
+ * streams exactly as before: this filter passes their chunks straight through.
+ */
+function withLastStepCheck(
+  stream: ReadableStream<UIMessageChunk>,
+  onReplaced: (modelText: string) => void,
+): ReadableStream<UIMessageChunk> {
+  let stepsStarted = 0;
+  const toolNames = new Map<string, string>();
+  const lookups: Lookup[] = [];
+  let held: UIMessageChunk[] = [];
+
+  return stream.pipeThrough(
+    new TransformStream<UIMessageChunk, UIMessageChunk>({
+      transform(chunk, controller) {
+        if (chunk.type === 'start-step') stepsStarted += 1;
+        // A result chunk carries the call's id, not the tool's name, so the
+        // name is remembered from the call chunk that came before it.
+        if (chunk.type === 'tool-input-available') toolNames.set(chunk.toolCallId, chunk.toolName);
+        if (chunk.type === 'tool-output-available') {
+          lookups.push({ toolName: toolNames.get(chunk.toolCallId) ?? '', output: chunk.output });
+        }
+
+        const onLastStep = stepsStarted >= MAX_STEPS;
+        if (onLastStep && (chunk.type === 'text-start' || chunk.type === 'text-delta' || chunk.type === 'text-end')) {
+          held.push(chunk);
+          return;
+        }
+
+        if (onLastStep && chunk.type === 'finish-step' && held.length > 0) {
+          const modelText = held.map((heldChunk) => (heldChunk.type === 'text-delta' ? heldChunk.delta : '')).join('');
+          const checked = lastStepAnswer(modelText, lookups);
+          if (checked.replaced) {
+            controller.enqueue({ type: 'text-start', id: 'last-step-summary' });
+            controller.enqueue({ type: 'text-delta', id: 'last-step-summary', delta: checked.text });
+            controller.enqueue({ type: 'text-end', id: 'last-step-summary' });
+            onReplaced(modelText);
+          } else {
+            for (const heldChunk of held) controller.enqueue(heldChunk);
+          }
+          held = [];
         }
         controller.enqueue(chunk);
       },
@@ -410,6 +477,7 @@ export function createChatRouter(
         `done: ${outcome.stepCount} step(s), ${outcome.toolCalls.length} tool call(s), ` +
           `${outcome.usage.inputTokens ?? '?'} in / ${outcome.usage.outputTokens ?? '?'} out tokens, ` +
           `${Date.now() - startedAt} ms${outcome.stepCount >= MAX_STEPS ? ', LAST STEP WAS ANSWER-ONLY' : ''}` +
+          `${outcome.lastStepReplaced ? ', LAST STEP TEXT REPLACED' : ''}` +
           `${outcome.hitStepLimit ? ', HIT STEP LIMIT' : ''}`,
       );
 
@@ -514,13 +582,17 @@ export function createChatRouter(
     //    toUIMessageStream            model events → the typed chunks above
     //    pipeUIMessageStreamToResponse  chunks → `data: ...` lines on an Express response
     const answered = withLastStepNotice(
-      withoutTextBeforeToolCalls(
-        toUIMessageStream({
-          stream: result.stream,
-          // What the phone is told when the stream fails. Never the raw error:
-          // provider errors can echo the request, including the system prompt.
-          onError: (error) => (ToolChoiceViolationError.isInstance(error) ? TOOLS_OFF_VIOLATION : STREAM_ERROR_MESSAGE),
-        }),
+      withLastStepCheck(
+        withoutTextBeforeToolCalls(
+          toUIMessageStream({
+            stream: result.stream,
+            // What the phone is told when the stream fails. Never the raw error:
+            // provider errors can echo the request, including the system prompt.
+            onError: (error) => (ToolChoiceViolationError.isInstance(error) ? TOOLS_OFF_VIOLATION : STREAM_ERROR_MESSAGE),
+          }),
+        ),
+        // The model's own text is already in the step log just above this line.
+        () => log('last step: the text did not report every lookup; REPLACED with the server\'s summary'),
       ),
     );
 
@@ -558,11 +630,12 @@ export function createChatRouter(
 
     void pipeUIMessageStreamToResponse({
       response: res,
-      // Four small filters, innermost first. Order matters:
+      // Five small filters, innermost first. Order matters:
       //   1. preamble text is removed, so it never counts as an answer;
-      //   2. an answer from the last step gets its "may be incomplete" notice;
-      //   3. a finished answer that used a lookup gets its follow-up chips;
-      //   4. a run with no answer at all gets the fallback sentence (and no notice or chips).
+      //   2. text from the last step that leaves a lookup out is replaced by the server's summary;
+      //   3. an answer from the last step gets its "may be incomplete" notice;
+      //   4. a finished answer that used a lookup gets its follow-up chips;
+      //   5. a run with no answer at all gets the fallback sentence (and no notice or chips).
       stream: withFallbackText(withChips),
     });
   });

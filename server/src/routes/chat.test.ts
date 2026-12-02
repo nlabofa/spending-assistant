@@ -309,6 +309,33 @@ test('stream: after four rounds of tools the model answers on the last step, and
   assert.equal(joinedText(text), `From what I found: ₦18,500.00. ${LAST_STEP_NOTICE}`);
 });
 
+test('stream: a last step that reports no result is replaced by the server\'s summary, and the model\'s text is never sent', async () => {
+  // q077 on real runs: "Now I will check your groceries spending in October." and nothing else.
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model } = scriptedModel([call, call, call, call, textReply('Now I will check your groceries spending in October.')]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  assert.equal(
+    joinedText(text),
+    `Here is what I looked up. Food & dining, 1 October 2026 to 31 October 2026: ₦18,500.00 across 3 transactions. ${LAST_STEP_NOTICE}`,
+  );
+  // Held and dropped: not one word of it is anywhere in the response body.
+  assert.doesNotMatch(text, /Now|groceries/);
+});
+
+test('stream: a real answer on the last step is sent as the model wrote it, in its own pieces', async () => {
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model } = scriptedModel([call, call, call, call, textReply('From what I found: ₦18,500.00.')]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  const deltas = parseSse(text).filter((chunk) => chunk.type === 'text-delta');
+  // The model's words arrive as several chunks (held, then released unchanged), then the notice.
+  assert.ok(deltas.length > 2);
+  assert.ok(!deltas.some((chunk) => chunk.id === 'last-step-summary'));
+});
+
 test('stream: a model that calls a tool on the answer-only step gets the fallback sentence, not an error', async () => {
   const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober)]);
 

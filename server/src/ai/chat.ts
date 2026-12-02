@@ -35,6 +35,7 @@ import {
 } from "ai";
 
 import { CATEGORY_GUIDE } from "./categorise";
+import { lastStepAnswer } from "./last-step";
 import { foreignPriceNote, foreignPriceWithoutNaira } from "./price-currency";
 import { createTools, isAllowedToolName } from "./tools";
 
@@ -344,6 +345,8 @@ export type ChatOutcome = {
   stepCount: number;
   /** True when the loop was cut off while the model still wanted to call tools. */
   hitStepLimit: boolean;
+  /** True when the last step's text left a lookup out and the server's summary replaced it. */
+  lastStepReplaced: boolean;
   /** Every model request in order, each with its tool calls and token counts. */
   steps: ChatStep[];
   /** The same tool calls as in `steps`, flattened into one list. */
@@ -650,14 +653,27 @@ export async function answerQuestion({
     // end this way; see NO_ANSWER_FALLBACK.)
     const hitStepLimit = result.finishReason === "tool-calls";
 
+    // Text written on the answer-only last step is checked in code before it
+    // is used: if it leaves out any lookup that was made ("Now I will
+    // check..."), the server's own summary of the lookups replaces it. See
+    // ai/last-step.ts.
+    const onLastStep = steps.length >= MAX_STEPS;
+    const lastStep = onLastStep
+      ? lastStepAnswer(
+          result.text,
+          toolCalls.filter((call) => call.error === null),
+        )
+      : null;
+
     return {
       answer:
         hitStepLimit || result.text.trim() === ""
           ? NO_ANSWER_FALLBACK
           : // An answer written on the answer-only last step is marked as possibly incomplete.
-            steps.length >= MAX_STEPS
-            ? `${result.text.trimEnd()} ${LAST_STEP_NOTICE}`
+            lastStep !== null
+            ? `${lastStep.text.trimEnd()} ${LAST_STEP_NOTICE}`
             : result.text,
+      lastStepReplaced: lastStep?.replaced ?? false,
       stepCount: steps.length,
       hitStepLimit,
       steps,
@@ -685,6 +701,7 @@ export async function answerQuestion({
         }, null);
       return {
         answer: NO_ANSWER_FALLBACK,
+        lastStepReplaced: false,
         stepCount: steps.length,
         hitStepLimit: true,
         steps,
