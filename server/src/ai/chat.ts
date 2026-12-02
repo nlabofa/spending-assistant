@@ -656,7 +656,8 @@ export async function answerQuestion({
     // Text written on the answer-only last step is checked in code before it
     // is used: if it leaves out any lookup that was made ("Now I will
     // check..."), the server's own summary of the lookups replaces it. See
-    // ai/last-step.ts.
+    // ai/last-step.ts, which also cuts a closing "Now I will check..." off an
+    // answer that is otherwise complete.
     const onLastStep = steps.length >= MAX_STEPS;
     const lastStep = onLastStep
       ? lastStepAnswer(
@@ -667,7 +668,9 @@ export async function answerQuestion({
 
     return {
       answer:
-        hitStepLimit || result.text.trim() === ""
+        // The last case: the last step's text was only a promise, and there
+        // was no lookup to summarise in its place.
+        hitStepLimit || result.text.trim() === "" || lastStep?.text.trim() === ""
           ? NO_ANSWER_FALLBACK
           : // An answer written on the answer-only last step is marked as possibly incomplete.
             lastStep !== null

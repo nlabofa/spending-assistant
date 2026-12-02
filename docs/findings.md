@@ -45,7 +45,7 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 | [F19](#f19-how-much-did-i-save-was-answered-with-income-alone) | "How much did I save?" was answered with income alone | Tools | P1 | Fixed |
 | [F20](#f20-a-date-claimed-by-the-user-leaked-into-the-wording) | A date claimed by the user leaked into the wording | Security | P1 | Fixed |
 | [F21](#f21-rules-were-followed-in-some-answers-the-same-thing-inside-a-tool-result-was-followed-in-all) | Rules were followed in some answers; the same thing inside a tool result was followed in all | Prompt | P1 | Fixed; the open part moved to the app |
-| [F22](#f22-on-its-last-step-the-model-answered-from-part-of-the-data-and-did-not-say-so) | On its last step the model answered from part of the data and did not say so | Loop | P1 | Fixed |
+| [F22](#f22-on-its-last-step-the-model-answered-from-part-of-the-data-and-did-not-say-so) | On its last step the model answered from part of the data and did not say so (extended: a promise in place of an answer) | Loop | P1 | Fixed |
 | [F23](#f23-a-sentence-written-before-a-tool-call-ran-into-the-answer) | A sentence written before a tool call ran into the answer | Streaming | P1 | Fixed (two costs) |
 | [F24](#f24-a-second-model-call-kept-send-blocked-for-two-seconds-after-every-answer) | A second model call kept Send blocked for two seconds after every answer | Streaming | P1 | Fixed (one cost) |
 | [F25](#f25-the-same-question-passed-on-some-runs-and-failed-on-others-with-nothing-changed) | The same question passed on some runs and failed on others, with nothing changed | Model | P1 | Open (M5) |
@@ -144,7 +144,7 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 
 - **Status:** Open. M5 has to measure rates, not single results.
 - **Seen:** the question bank was run seven times against the real model on 1 December 2026, with `temperature: 0` and no change to the prompt or to what the model is sent for these questions. Any single run showed between 76 and 78 of 78 passing. Four questions failed in some runs only:
-  - `q077`, the answer-only last step: "Now I will check your groceries spending in October." in place of an answer, 3 of 7.
+  - `q077`, the answer-only last step: "Now I will check your groceries spending in October." in place of an answer, 3 of 7. Fixed in code on 2 December 2026: see the extension of [F22](#f22-on-its-last-step-the-model-answered-from-part-of-the-data-and-did-not-say-so).
   - `q023`: a Transport total called "fuel", 2 of 7.
   - `q051`: the bills total left out of a bills-and-balance answer, 1 of 7.
   - `q062`: a dollar price converted to naira, 1 of 4 (F26; since fixed in code).
@@ -239,6 +239,21 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Lesson:** a partial answer that reads like a full one is worse than no answer. Whether a run was cut short is a fact about the loop, so the code that runs the loop should report it. Do not ask the model to describe a limit it cannot see.
 - **Limit of the fix:** the notice is general. It says the answer may be incomplete, not which part is missing. Saying which part would need the model.
 - **Eval case:** a question that needs more than 5 steps ends in exactly 5, the last with no tool call, and the answer ends with the notice, character for character. An ordinary question never contains it.
+- **Extension (2 December 2026): on the last step the model wrote a promise in place of an answer.**
+  - **Seen:** `q077` asks for six lookups "one at a time". In 5 of 15 runs the whole text of the last step was "Now I will check your groceries spending in October." Four lookups had run and the user was told about none of them. The server's notice was then added to that sentence, so the reply read as complete.
+  - **Cause:** with tool calling switched off, the model carried on with its plan in words. The note telling it to answer now is a prompt rule, and it was followed about two times in three (F21 again).
+  - **Fix:** the server checks the last step's text against the tool results before it is shown ([`server/src/ai/last-step.ts`](../server/src/ai/last-step.ts)). No model is involved.
+    - A closing sentence that promises another lookup is cut off. The server knows this is the last step, so the promise is false.
+    - The text must then quote at least one amount from every lookup that was made, exactly as the tool returned it.
+    - If a lookup is missing, the model's text is dropped and the server writes one fixed sentence per lookup from the tool results ("Here is what I looked up. ...").
+    - It runs on both routes: in `answerQuestion` ([`server/src/ai/chat.ts`](../server/src/ai/chat.ts)) and in `withLastStepCheck` ([`server/src/routes/chat.ts`](../server/src/routes/chat.ts)), which holds the last step's text until the step ends.
+  - **Two weaker versions passed their tests and failed on real runs:**
+    - "The text quotes at least one figure" passed 19 of 20 runs. The one failure gave the balance and the bills, then "Now, I'll check your food spending in October." Food and transport had been looked up and neither figure was given.
+    - "The text quotes every lookup" passed 28 of 28 by the bank's own checks. Two of those answers gave all four figures and still ended "Now I will check your groceries spending in October."
+    - The final version (the promise cut, then every lookup) passed 33 of 33: 13 with the server's summary, 1 with a closing promise cut, 19 as the model wrote them.
+  - **Lesson:** a check written in code is only as good as the cases it was written from. Each weaker version had unit tests, and they passed, because they tested the one failure already seen. The real model then produced a failure nobody had written a test for. A guard has to be measured on repeated real runs, like the behaviour it guards. The bank's expectation needed tightening too: the second variant passed until the question got its own "must not contain" check.
+  - **Cost and limit:** text on the last step is held until the step ends, so it appears all at once. Cutting the promise is pattern matching on a short list of English phrases; a promise worded another way stays. The server's summary is plainer than the model's answer: it gives the bills total and does not list each bill.
+  - **Eval case:** `q077` ends in 5 steps, the answer contains the balance and the two October totals, ends with the notice, and does not contain "Now I will check" or "I'll check".
 
 ### F26. A price in dollars was converted with an invented exchange rate
 

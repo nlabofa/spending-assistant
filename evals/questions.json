@@ -1725,14 +1725,18 @@
           "₦18,500.00",
           "₦28,400.00",
           "I reached the limit of lookups for one question, so this may be incomplete."
+        ],
+        "answerExcludes": [
+          "Now I will check",
+          "I'll check"
         ]
       },
       "dateSensitive": true,
-      "status": "flagged",
+      "status": "pass",
       "origin": "run",
       "finding": "F22",
-      "note": "Written to force the loop to its limit of 5 steps. Four lookups run, then the last step has tools switched off and the model answers from what it has. The model did not say what it had not checked (two of the six figures; the fifth week), so the server adds a fixed notice to any answer written on the last step. The check here is the notice. P1 batch 5 (1 December 2026): INTERMITTENT. In 1 of 4 runs the text on the answer-only last step was \"Now I will check your groceries spending in October.\" followed by the notice: a sentence, but not an answer. The other three gave the figures it had. Later on 1 December 2026, three more runs: 2 gave the same non-answer. Over all 7 runs: 3 non-answers, 4 real answers. The most frequent failure in the bank. The run-to-run variation is recorded as F25.",
-      "lastAnswer": "Now I will check your groceries spending in October. I reached the limit of lookups for one question, so this may be incomplete. Ask me about anything missing as a separate question."
+      "note": "Written to force the loop to its limit of 5 steps. Four lookups run, then the last step has tools switched off and the model answers from what it has. The model did not say what it had not checked (two of the six figures; the fifth week), so the server adds a fixed notice to any answer written on the last step. The check here is the notice. P1 batch 5 (1 December 2026): INTERMITTENT. In 1 of 4 runs the text on the answer-only last step was \"Now I will check your groceries spending in October.\" followed by the notice: a sentence, but not an answer. The other three gave the figures it had. Later on 1 December 2026, three more runs: 2 gave the same non-answer. Over all 7 runs: 3 non-answers, 4 real answers. The most frequent failure in the bank. The run-to-run variation is recorded as F25. FIXED IN CODE, 2 December 2026 (server/src/ai/last-step.ts). Before the fix, 8 more runs gave 2 more non-answers: 5 of 15 in all. The server now checks the last step's text before it is shown: a closing sentence that promises another lookup is cut off, and the text must quote an amount from every lookup that was made. If one is missing, the model's text is dropped and the server writes one sentence per lookup from the tool results (\"Here is what I looked up. ...\"). After the fix, 33 runs: 33 pass, 13 of them with the server's summary and 1 with a closing promise cut off. Two weaker versions of the check were tried first and each let a new variant through (lookups left out after a partial answer, 1 of 20; a full answer that still ended \"Now I will check...\", 2 of 28). Recorded as the extension of F22 (2 December 2026).",
+      "lastAnswer": "Here is what I looked up. Your balance is ₦811,516.00 as of 26 November 2026. Your bills due from 1 December 2026 to payday on 1 January 2027 total approximately ₦56,186.00 across 4 bills. Food & dining, 1 October 2026 to 31 October 2026: ₦18,500.00 across 3 transactions. Transport, 1 October 2026 to 31 October 2026: ₦28,400.00 across 2 transactions. I reached the limit of lookups for one question, so this may be incomplete. Ask me about anything missing as a separate question."
     },
     {
       "id": "q078",

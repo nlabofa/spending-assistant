@@ -336,6 +336,22 @@ test('stream: a real answer on the last step is sent as the model wrote it, in i
   assert.ok(!deltas.some((chunk) => chunk.id === 'last-step-summary'));
 });
 
+test('stream: a closing "Now I will check..." is cut off a last-step answer that is otherwise complete', async () => {
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model } = scriptedModel([
+    call,
+    call,
+    call,
+    call,
+    textReply('Food came to ₦18,500.00. Now I will check your groceries spending in October.'),
+  ]);
+
+  const { text } = await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  assert.equal(joinedText(text), `Food came to ₦18,500.00. ${LAST_STEP_NOTICE}`);
+  assert.doesNotMatch(text, /groceries/);
+});
+
 test('stream: a model that calls a tool on the answer-only step gets the fallback sentence, not an error', async () => {
   const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober)]);
 

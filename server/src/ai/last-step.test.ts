@@ -9,7 +9,14 @@ import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
 import { checkAffordability, getBalance, getUpcomingBills } from '../tools/account';
 import { queryTransactions, type QueryTransactionsInput } from '../tools/query';
-import { lastStepAnswer, quotableValues, reportsLookup, summariseLookups, type Lookup } from './last-step';
+import {
+  lastStepAnswer,
+  quotableValues,
+  reportsLookup,
+  summariseLookups,
+  withoutTrailingPromise,
+  type Lookup,
+} from './last-step';
 
 const transactions = loadTransactions();
 const account = loadAccount();
@@ -104,11 +111,40 @@ test('an answer that reports every lookup is kept exactly as the model wrote it'
   const answer =
     'I have your balance as ₦811,516.00 as of 26 November 2026. Your upcoming bills total approximately ₦56,186.00. ' +
     'Food spending in October was ₦18,500.00, transport spending was ₦28,400.00.';
-  assert.deepEqual(lastStepAnswer(answer, q077), { text: answer, replaced: false });
+  assert.deepEqual(lastStepAnswer(answer, q077), { text: answer, replaced: false, trimmed: false });
+});
+
+// Seen in 2 of 28 real runs: every figure given, and then one more promise.
+const COMPLETE = 'Your balance is ₦811,516.00. Bills total approximately ₦56,186.00. Food was ₦18,500.00, and transport was ₦28,400.00.';
+
+test('a closing promise is cut off an answer that is otherwise complete', () => {
+  const { text, replaced, trimmed } = lastStepAnswer(`${COMPLETE} Now I will check your groceries spending in October.`, q077);
+
+  assert.equal(text, COMPLETE); // the model's answer, minus its last sentence
+  assert.equal(replaced, false);
+  assert.equal(trimmed, true);
+});
+
+test('withoutTrailingPromise cuts promises at the end only, and never an admission or a figure', () => {
+  const cut = (text: string) => withoutTrailingPromise(text, q077);
+
+  assert.equal(cut(`${COMPLETE} Next, I'll look up groceries. Let me check health too.`), COMPLETE);
+  // What the last step is asked to say: which part could not be checked.
+  const admission = `${COMPLETE} I could not check groceries or health.`;
+  assert.equal(cut(admission), admission);
+  assert.equal(cut(`${COMPLETE} I won't be able to check groceries.`), `${COMPLETE} I won't be able to check groceries.`);
+  // A sentence with a figure in it is never cut, whatever its wording.
+  assert.equal(cut('I will start with your balance, which is ₦811,516.00.'), 'I will start with your balance, which is ₦811,516.00.');
+  // A promise in the middle is left alone: only the end is looked at.
+  assert.equal(cut(`Let me list them. ${COMPLETE}`), `Let me list them. ${COMPLETE}`);
+  // Nothing but a promise leaves nothing, which lastStepAnswer replaces with the summary.
+  assert.equal(cut(NON_ANSWER), '');
 });
 
 test('with no successful lookup there is nothing to check against, so the text is kept', () => {
-  assert.deepEqual(lastStepAnswer(NON_ANSWER, []), { text: NON_ANSWER, replaced: false });
+  // The promise is still cut, so the route's ordinary fallback sentence is what the user gets.
+  assert.deepEqual(lastStepAnswer(NON_ANSWER, []), { text: '', replaced: false, trimmed: true });
+  assert.deepEqual(lastStepAnswer('I found nothing.', []), { text: 'I found nothing.', replaced: false, trimmed: false });
   // A tool this file does not know, or an output in the wrong shape, is left out.
   assert.equal(summariseLookups([{ toolName: 'unknown_tool', output: { totalFormatted: '₦1.00' } }]), null);
   assert.equal(summariseLookups([{ toolName: 'query_transactions', output: null }]), null);

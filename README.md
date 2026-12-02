@@ -459,7 +459,8 @@ A question may use up to 5 model requests (it was 3 with one tool). Most take 2:
 | What happens | How | Where |
 |---|---|---|
 | The last step is answer-only | Before the fifth request the server switches tool calling off (`toolChoice: none`) and adds a note to the instructions: answer from the results you already have | `prepareStep` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts) |
-| The answer is marked as possibly incomplete | The server, not the model, adds one fixed sentence to any answer written on the last step | `LAST_STEP_NOTICE`, same file |
+| The last step's text is checked before it is shown | In code: a closing sentence that promises another lookup ("Now I will check...") is cut off, then the text must quote at least one amount from every lookup that was made. If a lookup is missing, the model's text is dropped and the server writes one fixed sentence per lookup from the tool results | [`server/src/ai/last-step.ts`](server/src/ai/last-step.ts); `withLastStepCheck` in [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
+| The answer is marked as possibly incomplete | The server, not the model, adds one fixed sentence to any answer written on the last step | `LAST_STEP_NOTICE` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts) |
 | A model that calls a tool anyway gets no further | The SDK rejects the call; the user gets the fallback sentence as ordinary text, not an error | `withFallbackText` in [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
 | Text written before a tool call is not part of the answer | Per step, text is held until the step shows whether a tool call follows it; if one does, the text is dropped | `withoutTextBeforeToolCalls`, same file |
 
@@ -474,6 +475,18 @@ missing as a separate question.
 ```
 
 Why the server writes the notice: the note to the model also asks it to say what it could not check. On the first real runs it did not. It gave four of six figures and stopped, and it named the highest of five weeks after checking four. The server knows for certain that the limit was reached, so the server says it.
+
+Why the last step's text is checked: asked for six lookups "one at a time", the model sometimes used the last step to carry on with its plan in words. In 5 of 15 runs the whole reply was "Now I will check your groceries spending in October.", after four lookups whose results the user never saw. The server holds those results, so it can tell whether the text reports them, and it can write them out itself when the text does not:
+
+```text
+Here is what I looked up. Your balance is ₦811,516.00 as of 26 November 2026. Your bills due from
+1 December 2026 to payday on 1 January 2027 total approximately ₦56,186.00 across 4 bills. Food &
+dining, 1 October 2026 to 31 October 2026: ₦18,500.00 across 3 transactions. Transport, 1 October
+2026 to 31 October 2026: ₦28,400.00 across 2 transactions. I reached the limit of lookups for one
+question, so this may be incomplete. Ask me about anything missing as a separate question.
+```
+
+The cost of that check: text written on the last step is held until the step ends, so it appears all at once. Only a question that used every lookup step gets there.
 
 The cost of holding text: an answer that needs no tool (a decline, or "what is the price?") now appears all at once when its step ends, instead of word by word. An answer that follows a lookup still streams.
 
@@ -534,7 +547,9 @@ The cost of starting early: when the model's next step is another lookup, the ca
 - **The "may be incomplete" notice is blunt.** It appears on every answer written on the fifth step, including one that happened to be complete, and it does not say which part is missing.
 - **Text before a tool call is only caught in a step with no lookup before it.** In a later step it has already been sent by the time the tool call appears. A prompt rule asks the model not to write any.
 - **The model's sentence can still keep the user's words.** "How much did I spend in the last two weeks?" gets the right amount, and the sentence does not give the dates in any of four runs. The line under the answer does, which is how that question now passes.
-- **Three questions fail some of the time, with nothing changed between runs.** The [question bank](evals/questions.md) was run seven times against the real model on 1 December 2026. Three questions failed in some runs: a non-answer on the last step ("Now I will check your groceries spending", 3 of 7), a Transport total called "fuel" (2 of 7), and a bills total left out (1 of 7). A fourth, "$100 headphones" treated as ₦10,000, failed 1 of 4 and is now [fixed in code](#a-price-in-another-currency). Any single run showed between 76 and 78 of 78, so one run alone hides most of this. Measuring it as a rate is M5's job.
+- **Two questions fail some of the time, with nothing changed between runs.** The [question bank](evals/questions.md) was first run seven times against the real model on 1 December 2026, and four questions failed in some runs. Two are now fixed in code: "$100 headphones" treated as ₦10,000 ([the currency guard](#a-price-in-another-currency)) and a non-answer on the last step ([the last-step check](#the-step-limit-and-the-last-step)). Two are open: a Transport total called "fuel" (2 of 7 then, 2 of 10 on 2 December) and a bills total left out (1 of 7). On 2 December, ten runs of the 80 questions passed 80, 79, 80, 80, 80, 79, 80, 80, 79, 80; the third miss was an affordability answer that wrote its amounts without the kobo ("₦44,670"), seen once. One run alone hides most of this. Measuring it as a rate is M5's job.
+- **The bank's expected answers are tied to the date they were written on.** Run on 2 December with the real clock, three date-sensitive questions failed in every run ("the last two weeks", "yesterday", the bills window), because the expected dates are those of 1 December. The ten runs above had the server's clock set back to 1 December from outside the code. Pinning the clock properly is part of M5.
+- **The last-step check trims by pattern.** Cutting a closing "Now I will check..." matches a short list of English phrases; a promise worded another way stays. The part that guarantees every lookup is reported does not depend on wording.
 - **The chips are plain and repeat themselves.** "What did I spend the most on in October 2026?" was offered under 31 of the 66 answers that got chips in the last run. They are always answerable; they are not always the most interesting next question.
 - **The follow-up call is not on `POST /chat`**, the non-streaming route, only on the stream the app uses.
 - **Hand labels.** The tools sum the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).

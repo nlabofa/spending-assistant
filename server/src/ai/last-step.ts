@@ -34,8 +34,16 @@
  * neither figure was given. One quoted amount proves the text is not empty;
  * it does not prove the user got what was looked up for them.
  *
- * What this does not do: judge the wording. A text that quotes every lookup
- * is kept as written, whatever else it says.
+ *   3. THE TAIL. With "every lookup" in place, 2 of the next 28 runs gave all
+ *      four figures and then still ended "Now I will check your groceries
+ *      spending in October." An answer, followed by a promise nobody will
+ *      keep: the server knows this is the last step. So a closing sentence
+ *      that promises a further action is cut off before the check runs
+ *      (withoutTrailingPromise). This part is pattern matching on a few
+ *      phrases, so it has limits; see the function.
+ *
+ * What this does not do: judge the rest of the wording. A text that quotes
+ * every lookup is otherwise kept as written.
  */
 import { formatNaira } from '@spending-assistant/shared';
 
@@ -222,15 +230,61 @@ export function summariseLookups(lookups: readonly Lookup[]): string | null {
   return sentences.length === 0 ? null : `Here is what I looked up. ${sentences.join(' ')}`;
 }
 
+/** "Now I will check...", "Next, I'll look up...", "Let me check...". */
+const PROMISE = /\b(?:i will|i['’]ll|i am going to|i['’]m going to|let me)\b/i;
+/** "I will not be able to...", "I couldn't check...": an admission, which is worth keeping. */
+const ADMISSION = /\b(?:not|cannot|unable|could)\b|n['’]t\b/i;
+
 /**
- * The text to show for the last step: the model's, or the server's summary.
+ * `text` without closing sentences that promise a further action.
  *
- * The model's text is kept when it reports every lookup, and also when there
- * is nothing to replace it with (no lookup succeeded, or none this file can
- * describe). `replaced` is reported so the route can log it.
+ * Only the END of the text is looked at, one sentence at a time, and a
+ * sentence goes only if all three hold:
+ *   - it has a promise phrase (PROMISE);
+ *   - it is not an admission (ADMISSION): "I could not check groceries" is
+ *     exactly what the last step is asked to say;
+ *   - it quotes nothing from the lookups, so no figure is ever cut.
+ *
+ * Limits: the phrases are a short list in English. A promise worded another
+ * way stays, and so does one in the middle of the text.
  */
-export function lastStepAnswer(modelText: string, lookups: readonly Lookup[]): { text: string; replaced: boolean } {
-  if (lookups.every((lookup) => reportsLookup(modelText, lookup))) return { text: modelText, replaced: false };
+export function withoutTrailingPromise(text: string, lookups: readonly Lookup[]): string {
+  // A sentence ends at . ! or ? followed by a space. "₦18,500.00" has no space after its dot.
+  const sentences = text.trim().split(/(?<=[.!?])\s+/);
+  const quoted = (sentence: string) =>
+    lookups.some((lookup) => quotableValues(lookup.output).some((value) => sentence.includes(value)));
+  while (sentences.length > 0) {
+    const last = sentences[sentences.length - 1] ?? '';
+    if (!PROMISE.test(last) || ADMISSION.test(last) || quoted(last)) break;
+    sentences.pop();
+  }
+  return sentences.join(' ');
+}
+
+/**
+ * The text to show for the last step: the model's, trimmed or not, or the
+ * server's summary.
+ *
+ *   - A closing promise is cut off first (withoutTrailingPromise).
+ *   - What is left is kept when it reports every lookup, and also when there
+ *     is nothing to replace it with (no lookup succeeded, or none this file
+ *     can describe).
+ *   - Otherwise the summary replaces it.
+ *
+ * `replaced` and `trimmed` are reported so the route can log them.
+ */
+export function lastStepAnswer(
+  modelText: string,
+  lookups: readonly Lookup[],
+): { text: string; replaced: boolean; trimmed: boolean } {
+  const kept = withoutTrailingPromise(modelText, lookups);
+  const trimmed = kept !== modelText.trim();
+  if (kept !== '' && lookups.every((lookup) => reportsLookup(kept, lookup))) {
+    // Untouched text is returned as it came, so the stream can pass the model's own chunks on.
+    return { text: trimmed ? kept : modelText, replaced: false, trimmed };
+  }
   const summary = summariseLookups(lookups);
-  return summary === null ? { text: modelText, replaced: false } : { text: summary, replaced: true };
+  if (summary !== null) return { text: summary, replaced: true, trimmed: false };
+  // Nothing to replace it with. An empty text becomes the ordinary fallback sentence downstream.
+  return { text: trimmed ? kept : modelText, replaced: false, trimmed };
 }

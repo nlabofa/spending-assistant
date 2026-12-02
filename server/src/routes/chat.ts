@@ -128,7 +128,8 @@ function withoutTextBeforeToolCalls(stream: ReadableStream<UIMessageChunk>): Rea
  *
  * A stream cannot take text back once it is on the phone, so the text of the
  * LAST step only is held here until that step ends, then checked, then sent:
- * either the model's own chunks, untouched, or the summary as one piece.
+ * the model's own chunks, untouched; or its text with a closing "Now I will
+ * check..." cut off; or the summary. The last two are sent as one piece.
  * The tool results it checks against are collected from the chunks going by.
  *
  * The cost: an answer written on the last step appears all at once when it is
@@ -138,7 +139,7 @@ function withoutTextBeforeToolCalls(stream: ReadableStream<UIMessageChunk>): Rea
  */
 function withLastStepCheck(
   stream: ReadableStream<UIMessageChunk>,
-  onReplaced: (modelText: string) => void,
+  onChanged: (change: 'replaced' | 'trimmed') => void,
 ): ReadableStream<UIMessageChunk> {
   let stepsStarted = 0;
   const toolNames = new Map<string, string>();
@@ -165,11 +166,14 @@ function withLastStepCheck(
         if (onLastStep && chunk.type === 'finish-step' && held.length > 0) {
           const modelText = held.map((heldChunk) => (heldChunk.type === 'text-delta' ? heldChunk.delta : '')).join('');
           const checked = lastStepAnswer(modelText, lookups);
-          if (checked.replaced) {
-            controller.enqueue({ type: 'text-start', id: 'last-step-summary' });
-            controller.enqueue({ type: 'text-delta', id: 'last-step-summary', delta: checked.text });
-            controller.enqueue({ type: 'text-end', id: 'last-step-summary' });
-            onReplaced(modelText);
+          if (checked.replaced || checked.trimmed) {
+            // Changed text is sent as one piece: the summary, or the model's
+            // text with its closing promise cut off.
+            const id = checked.replaced ? 'last-step-summary' : 'last-step-trimmed';
+            controller.enqueue({ type: 'text-start', id });
+            controller.enqueue({ type: 'text-delta', id, delta: checked.text });
+            controller.enqueue({ type: 'text-end', id });
+            onChanged(checked.replaced ? 'replaced' : 'trimmed');
           } else {
             for (const heldChunk of held) controller.enqueue(heldChunk);
           }
@@ -592,7 +596,12 @@ export function createChatRouter(
           }),
         ),
         // The model's own text is already in the step log just above this line.
-        () => log('last step: the text did not report every lookup; REPLACED with the server\'s summary'),
+        (change) =>
+          log(
+            change === 'replaced'
+              ? 'last step: the text did not report every lookup; REPLACED with the server\'s summary'
+              : 'last step: a closing promise of a further lookup was TRIMMED from the text',
+          ),
       ),
     );
 
