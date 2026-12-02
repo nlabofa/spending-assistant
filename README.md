@@ -5,6 +5,19 @@
 
 An AI spending assistant for Nigerian transactions. You ask a question in plain English ("How much did I spend on food in October?") in a React Native (Expo) app. A small TypeScript server uses an LLM to categorise transactions with structured output, calls tools that compute the real numbers in code, and streams the answer back to the phone. It runs on about 30 fake transactions in naira (₦).
 
+![A chat with the assistant: a starter chip, a follow-up chip, the transactions under an answer, upcoming bills, an affordability check and a price in dollars](docs/media/chat-p1.gif)
+
+The app as it is today (P1), on the Android emulator against the real model, recorded on 2 December 2026. Waiting time is cut and the gif loops. In order:
+
+| Step | What it shows |
+|---|---|
+| A starter chip is tapped: "What did I spend the most on last month?" | A ranking worked out in code, with one line under the answer saying what was looked up and for which dates |
+| A follow-up chip is tapped: "What did I spend the most on in October 2026?" | The suggested next questions, picked from a fixed list and checked by the server |
+| "How much did I spend in the last two weeks?", then "Show 1 more" | The dates the phrase was turned into, and the transactions behind the total |
+| "What bills are due before payday?" | The bills, their total, and the window the server counted |
+| "Can I afford 85k shoes before payday?" | The verdict and the figures behind it, computed by `check_affordability` |
+| "Can I afford $100 headphones?" | No conversion: the assistant asks for the price in naira |
+
 This is a portfolio project, built one small milestone a week.
 
 ## Two rules that hold in every milestone
@@ -302,9 +315,9 @@ pnpm --filter server openai:tool-call
 
 ## Chat on the phone (M4)
 
-![The chat screen answering "How much did I spend on food in October?" and a follow-up, with the answer streaming in](docs/media/chat-streaming.gif)
+![A chat with the assistant: answers streaming in, with chips, the transactions under an answer, bills and an affordability check](docs/media/chat-p1.gif)
 
-Recorded on the Android emulator (Expo Go) against the real model. Two questions; the second is a follow-up that relies on the first.
+Recorded on the Android emulator (Expo Go) against the real model, on 2 December 2026. This is the chat as it is today, so it also shows what P1 added on top of M4: the tools, the lines and rows under an answer, and the chips. What M4 itself built is the part that has not changed: the answer arriving in pieces over one open response, the status line while a lookup runs, and the Stop button. The steps of the recording are listed [at the top](#spending-assistant).
 
 ### What streaming changes
 
@@ -494,7 +507,7 @@ The cost of holding text: an answer that needs no tool (a decline, or "what is t
 
 ![An answer about food spending in October, with one line saying what was looked up and for which period, the three transactions behind the total, and three follow-up chips](docs/media/chat-rows-chips.png)
 
-Android emulator, real model. Three things appear under the answer bubble, and none of them is text the model wrote.
+Android emulator, real model. (The [recording at the top](#spending-assistant) shows the same things in motion.) Three things appear under the answer bubble, and none of them is text the model wrote.
 
 | What | Where it comes from | Why |
 |---|---|---|
