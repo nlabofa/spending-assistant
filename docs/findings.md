@@ -50,6 +50,7 @@ Status values: **Fixed**, **Stopgap** (works for now, real fix planned), **Open*
 | [F24](#f24-a-second-model-call-kept-send-blocked-for-two-seconds-after-every-answer) | A second model call kept Send blocked for two seconds after every answer | Streaming | P1 | Fixed (one cost) |
 | [F25](#f25-the-same-question-passed-on-some-runs-and-failed-on-others-with-nothing-changed) | The same question passed on some runs and failed on others, with nothing changed | Model | P1 | Open (M5) |
 | [F26](#f26-a-price-in-dollars-was-converted-with-an-invented-exchange-rate) | A price in dollars was converted with an invented exchange rate | Tools | P1 | Fixed for listed currencies |
+| [F27](#f27-the-prompt-cache-did-nothing-until-a-cache-key-was-sent) | The prompt cache did nothing until a cache key was sent | Cost | P1 | Fixed (three misses remain) |
 
 ---
 
@@ -369,6 +370,42 @@ Seen but not investigated. Recorded so they are not forgotten.
 - **Fix:** the assertion was removed. The test now checks the thing that matters: the user gets the fallback sentence.
 - **Unexplained:** why the real run stopped after one step and the mock continued to the step limit.
 - **Lesson:** test your own guarantees ("the user always gets text"), not the library's mechanics. A mock that returns hand-written replies is only as faithful as the replies.
+
+---
+
+## Cost
+
+### F27. The prompt cache did nothing until a cache key was sent
+
+- **Status:** Fixed. Three kinds of request still miss the cache (see "Limit").
+- **Seen:** on 2 December 2026, the first day the server logged how many input tokens the provider read from its prompt cache. The count was 0 on every request, including step 2 of an answer, which re-sends step 1's whole prompt a few seconds later, and the same question sent three times in a row. About 3,500 tokens of instructions and tool descriptions are identical on every model call, so most of each prompt should have been read from the cache at half price.
+- **Cause:** routing. The provider keeps a processed prompt on one machine, and a later request is charged the cached price only if it lands on that machine. Its docs say that for this model a request reaches the cache reliably only when it carries a stable `prompt_cache_key`. The app sent none. A probe sent the same 1,967-token prompt four times each way:
+
+  | Request | Cached tokens on calls 1 to 4 |
+  |---|---|
+  | No cache key (how the app was) | 0, 0, 0, 0 |
+  | A fixed cache key | 0, 1,792, 1,792, 1,792 |
+
+  The first call writes the cache, so it is always 0. Setting the retention option as well changed nothing, and a second model also got 0 without a key.
+- **Fix:** one fixed key, `PROMPT_CACHE_KEY` in [`server/src/ai/chat.ts`](../server/src/ai/chat.ts), is sent with every model call of the answer loop, through the SDK's `providerOptions` in `buildLoopSettings`. Both routes share those settings. One key for everyone is right here because the cached part, the instructions and tool descriptions, is the same for every user. The model receives exactly the same prompt as before.
+- **Measured:** on real requests. "Before" is the same tokens at the full input price, which is what was being paid while the cached count was 0.
+
+  | Workload | Input cached | Cost before | Cost after | Saving |
+  |---|---|---|---|---|
+  | A six-question conversation, one question at a time | 69% | $0.0073 | $0.0051 | 30% |
+  | The question bank twice (176 requests, four at a time) | 92% | $0.2161 | $0.1289 | 40% |
+  | Per request, in the bank runs | | $0.00123 | $0.00073 | |
+
+  Both bank runs passed 80 of 80. Whether answers arrive faster was not measured.
+- **Lesson:** "on by default" described the provider, not our requests. The feature was documented as automatic, the prompt was long enough, and nothing failed: the only sign was a number nobody was logging. Log what you are billed for, per request, before assuming an optimisation is working. The cost log ([`server/src/ai/cost.ts`](../server/src/ai/cost.ts)) was written to answer "what does a request cost" and found this on its first request.
+- **Limit:** the cache still misses in three places.
+  - The first request after a quiet spell. An entry lasts about 5 to 10 minutes without use, which is why the conversation saved less than the bank runs.
+  - A price in a foreign currency. The guard from F26 removes one tool for that request. Tool descriptions are at the start of the prompt, so the start no longer matches and nothing is cached.
+  - The follow-up call (F24). Its prompt is about 560 tokens, too short to be cached. It gets no key.
+
+  The provider suggests keeping one key to about 15 requests a minute. One key is enough for this project; an app with real traffic would spread users over several.
+- **Unexplained:** step 1 of a later turn in a conversation caches 2,816 tokens, where step 2 caches about 3,500.
+- **Eval case:** every model request of the answer loop carries the key, on both routes (unit tests in `chat.test.ts` and `routes/chat.test.ts`). For M5: report the cached share of input per run next to the cost, so a drop to 0 is seen the day it happens.
 
 ---
 

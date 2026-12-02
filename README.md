@@ -576,7 +576,7 @@ Every chat request logs what it used and what that cost, per model call and in t
 
 **Input is nearly all of the cost.** The instructions and the four tool descriptions are about 3,500 tokens and are sent on every model call, so an answer with one lookup sends about 7,500 input tokens to get about 100 back.
 
-**The prompt cache did nothing until a key was sent.** The provider charges half price for the start of a prompt it has processed recently. The first time the cached count was logged it was 0 on every request. A probe sent the same 1,967-token prompt four times, with and without a key:
+**The prompt cache did nothing until a key was sent.** The provider charges half price for the start of a prompt it has processed recently. The first time the cached count was logged it was 0 on every request ([finding F27](docs/findings.md#f27-the-prompt-cache-did-nothing-until-a-cache-key-was-sent)). A probe sent the same 1,967-token prompt four times, with and without a key:
 
 | Request | Cached tokens on calls 1 to 4 |
 |---|---|
