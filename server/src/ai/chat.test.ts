@@ -225,13 +225,14 @@ test('every step is reported as it finishes, with tool, arguments, result and to
     ],
   );
   // Per-step tokens come from the mock (10 in / 5 out each); the total is their sum.
-  assert.deepEqual(seen[0]?.usage, { inputTokens: 10, outputTokens: 5 });
-  assert.deepEqual(outcome.usage, { inputTokens: 20, outputTokens: 10 });
+  assert.deepEqual(seen[0]?.usage, { inputTokens: 10, cachedInputTokens: 4, outputTokens: 5 });
+  // Summed over both steps, the cached count included.
+  assert.deepEqual(outcome.usage, { inputTokens: 20, cachedInputTokens: 8, outputTokens: 10 });
 
   const lines = seen.flatMap(formatChatStep);
-  assert.equal(lines[0], 'step 1 (tool-calls) 10 in / 5 out tokens');
+  assert.equal(lines[0], 'step 1 (tool-calls) 10 in (4 cached) / 5 out tokens');
   assert.match(lines[1] ?? '', /^ {2}query_transactions\(\{.*"category":"food_dining".*\) -> \{.*"totalFormatted":"₦18,500.00"/);
-  assert.equal(lines[2], 'step 2 (stop) 10 in / 5 out tokens');
+  assert.equal(lines[2], 'step 2 (stop) 10 in (4 cached) / 5 out tokens');
   assert.match(lines[3] ?? '', /^ {2}text: "You spent/);
 });
 

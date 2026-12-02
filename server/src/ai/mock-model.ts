@@ -12,7 +12,8 @@ import { type LanguageModel, simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 
 const usage = {
-  inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+  // 4 of the 10 input tokens come from the provider's prompt cache, so tests can see that count carried through.
+  inputTokens: { total: 10, noCache: 6, cacheRead: 4, cacheWrite: undefined },
   outputTokens: { total: 5, text: 5, reasoning: undefined },
 };
 
@@ -96,7 +97,7 @@ function toStreamChunks(reply: Reply): StreamChunk[] {
  * records every request so tests can inspect what was sent. It answers both
  * generateText (doGenerate) and streamText (doStream) from the same script.
  */
-export function scriptedModel(replies: Reply[]) {
+export function scriptedModel(replies: Reply[], modelId?: string) {
   const requests: {
     tools?: { name: string }[];
     toolChoice?: { type: string };
@@ -111,6 +112,8 @@ export function scriptedModel(replies: Reply[]) {
     return reply;
   };
   const model = new MockLanguageModelV4({
+    // Only the cost tests pass one: a price is looked up by model id.
+    ...(modelId === undefined ? {} : { modelId }),
     doGenerate: async (options) => next(options),
     doStream: async (options) => ({
       stream: simulateReadableStream({ chunks: toStreamChunks(next(options)) }),

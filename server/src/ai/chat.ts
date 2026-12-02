@@ -35,6 +35,7 @@ import {
 } from "ai";
 
 import { CATEGORY_GUIDE } from "./categorise";
+import { toChatUsage } from "./cost";
 import { lastStepAnswer } from "./last-step";
 import { foreignPriceNote, foreignPriceWithoutNaira } from "./price-currency";
 import { createTools, isAllowedToolName } from "./tools";
@@ -457,10 +458,8 @@ function toChatStep(step: StepResult<ToolSet>, stepNumber: number): ChatStep {
     text: step.text,
     toolCalls,
     // null, not undefined, so the field survives JSON.stringify in the response.
-    usage: {
-      inputTokens: step.usage.inputTokens ?? null,
-      outputTokens: step.usage.outputTokens ?? null,
-    },
+    // Includes how many input tokens came from the provider's prompt cache.
+    usage: toChatUsage(step.usage),
   };
 }
 
@@ -475,15 +474,17 @@ function clip(value: unknown, max = 300): string {
 /**
  * Turns one step into log lines, e.g.
  *
- *   step 1 (tool-calls) 961 in / 28 out tokens
+ *   step 1 (tool-calls) 961 in (0 cached) / 28 out tokens
  *     query_transactions({"category":"food_dining",...}) -> {"overall":{"totalFormatted":"₦18,500.00",...},...}
- *   step 2 (stop) 1215 in / 34 out tokens
+ *   step 2 (stop) 1215 in (1024 cached) / 34 out tokens
  *     text: "You spent ₦18,500.00 on food and dining in October 2026."
  *
  * Kept separate from console.log so it can be tested and reused by scripts.
  */
 export function formatChatStep(step: ChatStep): string[] {
-  const tokens = `${step.usage.inputTokens ?? "?"} in / ${step.usage.outputTokens ?? "?"} out tokens`;
+  // "cached" is the part of the input the provider read from its prompt cache
+  // (see ai/cost.ts). It is usually 0 on step 1 and most of the prompt on step 2.
+  const tokens = `${step.usage.inputTokens ?? "?"} in (${step.usage.cachedInputTokens ?? "?"} cached) / ${step.usage.outputTokens ?? "?"} out tokens`;
   const lines = [`step ${step.step} (${step.finishReason}) ${tokens}`];
 
   for (const call of step.toolCalls) {
@@ -683,10 +684,7 @@ export async function answerQuestion({
       toolCalls,
       // Summed over all steps. Step 2 re-sends step 1's whole conversation, so
       // input tokens grow with every step: another reason for the cap.
-      usage: {
-        inputTokens: result.totalUsage.inputTokens ?? null,
-        outputTokens: result.totalUsage.outputTokens ?? null,
-      },
+      usage: toChatUsage(result.totalUsage),
     };
   } catch (error) {
     if (error instanceof ChatError) throw error;
@@ -711,6 +709,7 @@ export async function answerQuestion({
         toolCalls: steps.flatMap((step) => step.toolCalls),
         usage: {
           inputTokens: sum((step) => step.usage.inputTokens),
+          cachedInputTokens: sum((step) => step.usage.cachedInputTokens),
           outputTokens: sum((step) => step.usage.outputTokens),
         },
       };
@@ -815,10 +814,7 @@ export function streamAnswer({
         hitStepLimit: event.finishReason === "tool-calls",
         cutOff: event.finishReason === "length",
         disallowedTool: findDisallowedCall(steps)?.toolName ?? null,
-        usage: {
-          inputTokens: event.totalUsage.inputTokens ?? null,
-          outputTokens: event.totalUsage.outputTokens ?? null,
-        },
+        usage: toChatUsage(event.totalUsage),
       });
     },
 

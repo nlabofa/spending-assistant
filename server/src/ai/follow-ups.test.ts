@@ -161,7 +161,7 @@ test('suggest: the model picks kinds, the server returns checked questions and t
 
   assert.deepEqual(result.questions, ['How much did I spend on Food & dining in November 2026?']);
   assert.equal(result.proposed, 2);
-  assert.deepEqual(result.usage, { inputTokens: 10, outputTokens: 5 });
+  assert.deepEqual(result.usage, { inputTokens: 10, cachedInputTokens: 4, outputTokens: 5 });
   // One request, with no tools: this call can only return the object.
   assert.equal(requests.length, 1);
   assert.equal(requests[0]?.tools, undefined);

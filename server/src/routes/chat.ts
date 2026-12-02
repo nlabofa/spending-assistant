@@ -7,6 +7,7 @@ import {
   STREAM_ERROR_MESSAGE,
   type Account,
   type ChatResponse,
+  type ChatUsage,
   type Transaction,
 } from '@spending-assistant/shared';
 import {
@@ -28,6 +29,7 @@ import {
   NO_ANSWER_FALLBACK,
   streamAnswer,
 } from '../ai/chat';
+import { addUsage, costUsd, formatUsage, formatUsd, modelIdOf, NO_USAGE } from '../ai/cost';
 import type { FollowUpResult, FollowUpSuggester } from '../ai/follow-ups';
 import { lastStepAnswer, type Lookup } from '../ai/last-step';
 import { toModelHistory } from '../ai/history';
@@ -265,6 +267,14 @@ type FollowUpOutcome = {
   waitedMs: number;
   /** Calls started and then dropped because another lookup followed. */
   abandoned: number;
+  /**
+   * What the abandoned calls used. They are paid for although nothing of
+   * theirs is shown, so they belong in the request's cost. Only calls that
+   * had returned by the end of the request are in this sum...
+   */
+  abandonedUsage: ChatUsage;
+  /** ...and this is how many had not returned (or had failed), so are not counted. */
+  abandonedUncounted: number;
   skipped: string | null;
 };
 
@@ -281,15 +291,41 @@ function withFollowUps(
   // The second call, once started. It resolves to null on any failure, so
   // nothing here can reject while nobody is awaiting it.
   let pending: Promise<{ result: FollowUpResult | null; callMs: number }> | null = null;
-  let abandoned = 0;
+  // Every call started, with what it used once it has returned. An abandoned
+  // call is not awaited (that would hold the stream for a result nobody
+  // wants), so its usage is read here only if it has arrived by the end.
+  type Started = { usage: ChatUsage | null; abandoned: boolean };
+  const started: Started[] = [];
+  let current: Started | null = null;
 
   const start = () => {
     const startedAt = Date.now();
+    const call: Started = { usage: null, abandoned: false };
+    started.push(call);
+    current = call;
     pending = suggest({ toolCalls: [...toolCalls] }).then(
-      (result) => ({ result, callMs: Date.now() - startedAt }),
+      (result) => {
+        call.usage = result.usage;
+        return { result, callMs: Date.now() - startedAt };
+      },
       // Timeout, provider failure or a reply that did not fit the schema.
       () => ({ result: null, callMs: Date.now() - startedAt }),
     );
+  };
+  const abandon = () => {
+    if (current !== null) current.abandoned = true;
+    current = null;
+    pending = null;
+  };
+  /** The abandoned calls, as a count and as tokens. */
+  const abandonedSoFar = () => {
+    const calls = started.filter((call) => call.abandoned);
+    const counted = calls.flatMap((call) => (call.usage === null ? [] : [call.usage]));
+    return {
+      abandoned: calls.length,
+      abandonedUsage: counted.reduce(addUsage, NO_USAGE),
+      abandonedUncounted: calls.length - counted.length,
+    };
   };
 
   return stream.pipeThrough(
@@ -309,8 +345,7 @@ function withFollowUps(
           // after: what was started is out of date. Drop it; the next result
           // starts a new one. (Two tools called in the SAME step do not get
           // here with a call pending: both calls arrive before either result.)
-          if (pending !== null) abandoned += 1;
-          pending = null;
+          abandon();
         }
         if (chunk.type === 'text-delta' && chunk.delta.trim() !== '') sawText = true;
 
@@ -325,11 +360,13 @@ function withFollowUps(
                   ? 'the answer came from the last step'
                   : null;
           if (skipped !== null || pending === null) {
+            // A call still running for an answer that gets no chips is abandoned too.
+            abandon();
             onDone({
               result: null,
               callMs: 0,
               waitedMs: 0,
-              abandoned: abandoned + (pending === null ? 0 : 1),
+              ...abandonedSoFar(),
               skipped: skipped ?? 'no lookup was made',
             });
           } else {
@@ -342,7 +379,7 @@ function withFollowUps(
               result,
               callMs,
               waitedMs: Date.now() - waitStartedAt,
-              abandoned,
+              ...abandonedSoFar(),
               skipped: result === null ? 'the suggestions call failed' : null,
             });
           }
@@ -479,7 +516,9 @@ export function createChatRouter(
 
       log(
         `done: ${outcome.stepCount} step(s), ${outcome.toolCalls.length} tool call(s), ` +
-          `${outcome.usage.inputTokens ?? '?'} in / ${outcome.usage.outputTokens ?? '?'} out tokens, ` +
+          // Tokens, how many were cached, and the cost in dollars (ai/cost.ts).
+          // This route makes no follow-up call, so this is the whole request.
+          `${formatUsage(outcome.usage, modelIdOf(model))}, ` +
           `${Date.now() - startedAt} ms${outcome.stepCount >= MAX_STEPS ? ', LAST STEP WAS ANSWER-ONLY' : ''}` +
           `${outcome.lastStepReplaced ? ', LAST STEP TEXT REPLACED' : ''}` +
           `${outcome.hitStepLimit ? ', HIT STEP LIMIT' : ''}`,
@@ -557,6 +596,41 @@ export function createChatRouter(
     const startedAt = Date.now();
     log(`stream question: ${JSON.stringify(history.question)} (${history.messages.length} message(s) of history)`);
 
+    // The cost of this request. One request can make several model calls: the
+    // steps of the answer, the follow-up call, and any follow-up calls that
+    // were started and abandoned. Each is logged on its own line with its own
+    // dollar figure; this adds them up into one "cost:" line, which is the
+    // number to sum over a day or to compare between two versions of a prompt.
+    //
+    // The two parts are reported by two different callbacks, in no fixed
+    // order, so each stores its part and the line is written once both are in.
+    const modelId = modelIdOf(model);
+    let answerUsage: ChatUsage | null = null;
+    // With the chips switched off there is no second part to wait for.
+    let followUpCost: { used: ChatUsage | null; abandoned: ChatUsage; uncounted: number } | null =
+      suggestFollowUps === null ? { used: null, abandoned: NO_USAGE, uncounted: 0 } : null;
+    let costLogged = false;
+    const logCost = () => {
+      if (costLogged || answerUsage === null || followUpCost === null) return;
+      costLogged = true;
+      const parts = [`answer ${formatUsd(costUsd(answerUsage, modelId))}`];
+      let total = answerUsage;
+      if (followUpCost.used !== null) {
+        parts.push(`follow-ups ${formatUsd(costUsd(followUpCost.used, modelId))}`);
+        total = addUsage(total, followUpCost.used);
+      }
+      if (followUpCost.abandoned.inputTokens !== null) {
+        parts.push(`abandoned follow-up calls ${formatUsd(costUsd(followUpCost.abandoned, modelId))}`);
+        total = addUsage(total, followUpCost.abandoned);
+      }
+      log(
+        `cost: ${formatUsd(costUsd(total, modelId))} for this request (${parts.join(' + ')})` +
+          (followUpCost.uncounted > 0
+            ? `, ${followUpCost.uncounted} abandoned follow-up call(s) had not returned and are NOT counted`
+            : ''),
+      );
+    };
+
     // 2. Start the loop. This returns at once; the model call happens as the
     // response is read. Same controls and same step log as POST /chat.
     const result = streamAnswer({
@@ -571,11 +645,13 @@ export function createChatRouter(
         }
         log(
           `done: ${summary.stepCount} step(s), ${summary.toolCallCount} tool call(s), ` +
-            `${summary.usage.inputTokens ?? '?'} in / ${summary.usage.outputTokens ?? '?'} out tokens, ` +
+            `${formatUsage(summary.usage, modelId)}, ` +
             `${Date.now() - startedAt} ms${summary.stepCount >= MAX_STEPS ? ', LAST STEP WAS ANSWER-ONLY' : ''}` +
             `${summary.hitStepLimit ? ', HIT STEP LIMIT' : ''}` +
             `${summary.cutOff ? ', CUT OFF AT OUTPUT CAP' : ''}`,
         );
+        answerUsage = summary.usage;
+        logCost();
       },
       onError: (error) => log(`failed: ${error.code} after ${Date.now() - startedAt} ms`),
       // So a run where the tool was withheld can be told apart in the log.
@@ -624,17 +700,20 @@ export function createChatRouter(
                   message.role === 'user' && typeof message.content === 'string' ? [message.content] : [],
                 ),
               }),
-            ({ result: followUps, callMs, waitedMs, abandoned, skipped }) =>
+            ({ result: followUps, callMs, waitedMs, abandoned, abandonedUsage, abandonedUncounted, skipped }) => {
               // Logged apart from the answer's own "done" line, so the cost of
               // the second call can be read (and added up) on its own.
               log(
                 (followUps === null
                   ? `follow-ups: none (${skipped})`
                   : `follow-ups: kept ${followUps.questions.length} of ${followUps.proposed} proposed, ` +
-                      `${followUps.usage.inputTokens ?? '?'} in / ${followUps.usage.outputTokens ?? '?'} out tokens, ` +
+                      `${formatUsage(followUps.usage, modelId)}, ` +
                       `call ${callMs} ms, held the stream ${waitedMs} ms`) +
                   (abandoned > 0 ? `, ${abandoned} earlier call(s) abandoned` : ''),
-              ),
+              );
+              followUpCost = { used: followUps?.usage ?? null, abandoned: abandonedUsage, uncounted: abandonedUncounted };
+              logCost();
+            },
           );
 
     void pipeUIMessageStreamToResponse({

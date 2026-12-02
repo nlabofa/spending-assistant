@@ -21,6 +21,12 @@ export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 /** Token counts. null when the provider did not report them. */
 export const ChatUsageSchema = z.object({
   inputTokens: z.number().int().nullable(),
+  /**
+   * How many of the input tokens the provider read from its prompt cache.
+   * They are PART OF inputTokens, not extra, and are billed at a lower price
+   * (see server/src/ai/cost.ts).
+   */
+  cachedInputTokens: z.number().int().nullable(),
   outputTokens: z.number().int().nullable(),
 });
 export type ChatUsage = z.infer<typeof ChatUsageSchema>;

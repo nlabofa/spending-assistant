@@ -372,7 +372,7 @@ function recordingSuggester(questions: string[]) {
   const calls: FollowUpContext[] = [];
   const suggest: FollowUpSuggester = async (context) => {
     calls.push(context);
-    return { questions, proposed: questions.length, usage: { inputTokens: 10, outputTokens: 5 } };
+    return { questions, proposed: questions.length, usage: { inputTokens: 10, cachedInputTokens: 4, outputTokens: 5 } };
   };
   return { suggest, calls };
 }
@@ -476,4 +476,98 @@ test('stream: the guard reads the user\'s side of the whole conversation, not on
   // The latest message has no price in it; the dollar price two messages back still counts.
   assert.ok(!requests[0]?.tools?.some((tool) => tool.name === 'check_affordability'));
   assert.equal(requests[0]?.tools?.length, 3);
+});
+
+// --- Cost and cached tokens in the log ---
+
+/** Runs `run` and returns every line it wrote with console.log. */
+async function captureLog(run: () => Promise<unknown>): Promise<string[]> {
+  const lines: string[] = [];
+  const original = console.log;
+  console.log = (...args: unknown[]) => void lines.push(args.join(' '));
+  try {
+    await run();
+    // The end-of-run callbacks can fire just after the response body is complete.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    console.log = original;
+  }
+  return lines;
+}
+const lineWith = (lines: string[], text: string) => lines.find((line) => line.includes(text)) ?? '';
+
+// The mock reports 10 input tokens (4 of them cached) and 5 output tokens per model request.
+// At gpt-4o-mini prices one request is 6 x 0.15 + 4 x 0.075 + 5 x 0.60 = 4.2 millionths of a dollar.
+
+test('stream log: tokens, cached tokens and dollars for the answer and the follow-up call, then one total', async () => {
+  const { model } = scriptedModel(
+    [toolCallReply('query_transactions', foodInOctober), textReply('You spent ₦18,500.00 on food in October.')],
+    'gpt-4o-mini',
+  );
+  const { suggest } = recordingSuggester(['What is my balance?']);
+
+  const lines = await captureLog(() => post('/chat/stream', model, { messages: [userMessage('food in October?')] }, suggest));
+
+  // Each step says how much of its input was cached.
+  assert.match(lineWith(lines, 'step 1'), /10 in \(4 cached\) \/ 5 out tokens/);
+  // The answer: two requests, so twice the tokens and twice the cost.
+  assert.match(lineWith(lines, 'done:'), /20 in \(8 cached\) \/ 10 out tokens, \$0\.00001, /);
+  // The follow-up call, priced on its own.
+  assert.match(lineWith(lines, 'follow-ups: kept'), /10 in \(4 cached\) \/ 5 out tokens, \$0\.00000, /);
+  // The total: three model requests, 12.6 millionths of a dollar. Written once.
+  assert.match(lineWith(lines, 'cost:'), /cost: \$0\.00001 for this request \(answer \$0\.00001 \+ follow-ups \$0\.00000\)$/);
+  assert.equal(lines.filter((line) => line.includes('cost:')).length, 1);
+});
+
+test('stream log: with no follow-up call the total is the answer alone', async () => {
+  const { model } = scriptedModel([textReply('What is the price of the shoes?')], 'gpt-4o-mini');
+
+  // Chips switched off, as in most tests.
+  const lines = await captureLog(() => post('/chat/stream', model, { messages: [userMessage('Can I afford new shoes?')] }));
+
+  assert.match(lineWith(lines, 'cost:'), /cost: \$0\.00000 for this request \(answer \$0\.00000\)$/);
+
+  // Chips switched on, but no lookup was made, so no second call was started or paid for.
+  const { suggest, calls } = recordingSuggester(['What is my balance?']);
+  const again = await captureLog(() => post('/chat/stream', model, { messages: [userMessage('Can I afford new shoes?')] }, suggest));
+  assert.equal(calls.length, 0);
+  assert.match(lineWith(again, 'cost:'), /\(answer \$0\.00000\)$/);
+});
+
+test('stream log: a follow-up call that was started and abandoned is still in the total', async () => {
+  // Two rounds of lookups: the call started after the first result is out of date and dropped.
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model } = scriptedModel([call, call, textReply('You spent ₦18,500.00 on food in October.')], 'gpt-4o-mini');
+  const { suggest, calls } = recordingSuggester(['What is my balance?']);
+
+  const lines = await captureLog(() => post('/chat/stream', model, { messages: [userMessage('q')] }, suggest));
+
+  assert.equal(calls.length, 2); // one abandoned, one used
+  assert.match(lineWith(lines, 'follow-ups: kept'), /1 earlier call\(s\) abandoned$/);
+  assert.match(lineWith(lines, 'cost:'), /answer \$0\.00001 \+ follow-ups \$0\.00000 \+ abandoned follow-up calls \$0\.00000\)$/);
+});
+
+test('log: a model with no price in the table says so, and the answer is unaffected', async () => {
+  // The default mock model id has no row in MODEL_PRICES.
+  const { model } = scriptedModel([toolCallReply('query_transactions', foodInOctober), textReply('₦18,500.00.')]);
+
+  const lines = await captureLog(() => post('/chat/stream', model, { messages: [userMessage('q')] }));
+
+  assert.match(lineWith(lines, 'done:'), /20 in \(8 cached\) \/ 10 out tokens, cost unknown, /);
+  assert.match(lineWith(lines, 'cost:'), /cost: cost unknown for this request/);
+});
+
+test('POST /chat log: the done line carries cached tokens and dollars, and the response carries the cached count', async () => {
+  const { model } = scriptedModel(
+    [toolCallReply('query_transactions', foodInOctober), textReply('You spent ₦18,500.00 on food in October.')],
+    'gpt-4o-mini',
+  );
+  let json: Record<string, unknown> = {};
+
+  const lines = await captureLog(async () => {
+    json = (await postChat(model, { question: 'food in October?' })).json;
+  });
+
+  assert.match(lineWith(lines, 'done:'), /20 in \(8 cached\) \/ 10 out tokens, \$0\.00001, /);
+  assert.deepEqual(ChatResponseSchema.parse(json).usage, { inputTokens: 20, cachedInputTokens: 8, outputTokens: 10 });
 });

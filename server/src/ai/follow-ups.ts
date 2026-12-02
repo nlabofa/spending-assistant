@@ -42,6 +42,7 @@ import { generateText, Output, type LanguageModel } from 'ai';
 import { z } from 'zod';
 
 import { getUpcomingBills } from '../tools/account';
+import { NO_USAGE, toChatUsage } from './cost';
 import { queryTransactions, type QueryTransactionsInput } from '../tools/query';
 
 const MONTH_NAMES = [
@@ -251,7 +252,7 @@ export function buildFollowUpInstructions(months: readonly string[]): string {
  */
 export const suggestFollowUps: FollowUpSuggester = async (context) => {
   const months = monthsWithData(context.transactions);
-  if (months.length === 0) return { questions: [], proposed: 0, usage: { inputTokens: null, outputTokens: null } };
+  if (months.length === 0) return { questions: [], proposed: 0, usage: NO_USAGE };
 
   // The schema is built per request because the allowed months come from the
   // data. An enum, not a free string: the model cannot name a month we do not hold.
@@ -291,6 +292,6 @@ export const suggestFollowUps: FollowUpSuggester = async (context) => {
   return {
     questions: validateFollowUps(choices, context),
     proposed: choices.length,
-    usage: { inputTokens: result.usage.inputTokens ?? null, outputTokens: result.usage.outputTokens ?? null },
+    usage: toChatUsage(result.usage),
   };
 };

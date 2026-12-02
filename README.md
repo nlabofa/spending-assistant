@@ -555,6 +555,32 @@ The time mattered more than the money. The request stays open until the chips ar
 
 The cost of starting early: when the model's next step is another lookup, the call that was started is out of date and is abandoned, still paid for. That happened 6 times in the run, all in the two questions written to reach the step limit. Every request logs its second call's tokens, its duration and how long it held the stream.
 
+### What a request costs
+
+Every chat request logs what it used and what that cost, per model call and in total. A real request ("How much did I spend on food in October?", 2 December 2026):
+
+```text
+[chat ad0e9f1e] step 1 (tool-calls) 3558 in (0 cached) / 68 out tokens
+[chat ad0e9f1e] step 2 (stop) 3927 in (0 cached) / 35 out tokens
+[chat ad0e9f1e] done: 2 step(s), 1 tool call(s), 7485 in (0 cached) / 103 out tokens, $0.00118, 10991 ms
+[chat ad0e9f1e] follow-ups: kept 3 of 3 proposed, 562 in (0 cached) / 65 out tokens, $0.00012, call 3052 ms, held the stream 300 ms
+[chat ad0e9f1e] cost: $0.00131 for this request (answer $0.00118 + follow-ups $0.00012)
+```
+
+| What | How | Where |
+|---|---|---|
+| Dollars from tokens | A price table per model: input, cached input and output, per million tokens. A model with no row logs "cost unknown", never a guess | [`server/src/ai/cost.ts`](server/src/ai/cost.ts) |
+| Cached tokens | The provider reports how many input tokens it read from its prompt cache; that count is kept with the usage and billed at the cached price | `toChatUsage`, same file; `cachedInputTokens` in [`packages/shared/src/chat.ts`](packages/shared/src/chat.ts) |
+| One total per request | The answer, the follow-up call and any abandoned follow-up calls are added into one `cost:` line | `logCost` in [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
+
+What the figures show:
+
+- **Input is nearly all of the cost.** The instructions and the four tool descriptions are about 3,500 tokens and are sent on every model call, so an answer with one lookup sends about 7,500 input tokens to get about 100 back.
+- **Nothing is being cached.** The cached count was 0 on every real request, including the same prompt sent three times in a row, and the provider's raw usage report says the same. Half price on the repeated prompt would cut an answer's cost by roughly a quarter. Why it does not apply is not known yet.
+- **A question that hits the step limit costs about three times as much** ($0.00346 for the six-lookup question), and its abandoned follow-up calls are part of that.
+
+The dollar figure is an estimate from the price table (checked 2 December 2026). The provider's billing page is the true figure.
+
 ### Known limits in P1 so far
 
 - **The "may be incomplete" notice is blunt.** It appears on every answer written on the fifth step, including one that happened to be complete, and it does not say which part is missing.
@@ -564,6 +590,7 @@ The cost of starting early: when the model's next step is another lookup, the ca
 - **The bank's expected answers are tied to the date they were written on.** Run on 2 December with the real clock, three date-sensitive questions failed in every run ("the last two weeks", "yesterday", the bills window), because the expected dates are those of 1 December. The ten runs above had the server's clock set back to 1 December from outside the code. Pinning the clock properly is part of M5.
 - **The last-step check trims by pattern.** Cutting a closing "Now I will check..." matches a short list of English phrases; a promise worded another way stays. The part that guarantees every lookup is reported does not depend on wording.
 - **The chips are plain and repeat themselves.** "What did I spend the most on in October 2026?" was offered under 31 of the 66 answers that got chips in the last run. They are always answerable; they are not always the most interesting next question.
+- **Cost is logged, not limited.** There is no budget, alert or per-user limit, and the log is the only place the figure goes. An abandoned follow-up call that has not returned when the request ends is left out of the total, and the line says so.
 - **The follow-up call is not on `POST /chat`**, the non-streaming route, only on the stream the app uses.
 - **Hand labels.** The tools sum the categories written in the fixture, not model predictions (see [M5b](#connecting-categorisation-to-the-app-m5b)).
 
