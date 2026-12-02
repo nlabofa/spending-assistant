@@ -519,6 +519,17 @@ test('stream log: tokens, cached tokens and dollars for the answer and the follo
   assert.equal(lines.filter((line) => line.includes('cost:')).length, 1);
 });
 
+test('stream: the cache key is sent on the streaming route too', async () => {
+  const { model, requests } = scriptedModel([toolCallReply('query_transactions', foodInOctober), textReply('₦18,500.00.')]);
+
+  await post('/chat/stream', model, { messages: [userMessage('q')] });
+
+  assert.deepEqual(
+    requests.map((request) => request.providerOptions?.openai?.promptCacheKey),
+    ['spending-assistant-chat', 'spending-assistant-chat'],
+  );
+});
+
 test('stream log: with no follow-up call the total is the answer alone', async () => {
   const { model } = scriptedModel([textReply('What is the price of the shoes?')], 'gpt-4o-mini');
 

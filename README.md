@@ -557,27 +557,49 @@ The cost of starting early: when the model's next step is another lookup, the ca
 
 ### What a request costs
 
-Every chat request logs what it used and what that cost, per model call and in total. A real request ("How much did I spend on food in October?", 2 December 2026):
+Every chat request logs what it used and what that cost, per model call and in total. A real request (2 December 2026, the second question of a conversation):
 
 ```text
-[chat ad0e9f1e] step 1 (tool-calls) 3558 in (0 cached) / 68 out tokens
-[chat ad0e9f1e] step 2 (stop) 3927 in (0 cached) / 35 out tokens
-[chat ad0e9f1e] done: 2 step(s), 1 tool call(s), 7485 in (0 cached) / 103 out tokens, $0.00118, 10991 ms
-[chat ad0e9f1e] follow-ups: kept 3 of 3 proposed, 562 in (0 cached) / 65 out tokens, $0.00012, call 3052 ms, held the stream 300 ms
-[chat ad0e9f1e] cost: $0.00131 for this request (answer $0.00118 + follow-ups $0.00012)
+[chat 3d810fd7] step 1 (tool-calls) 3613 in (2816 cached) / 66 out tokens
+[chat 3d810fd7] step 2 (stop) 3864 in (3584 cached) / 39 out tokens
+[chat 3d810fd7] done: 2 step(s), 1 tool call(s), 7477 in (6400 cached) / 105 out tokens, $0.00070, 7496 ms
+[chat 3d810fd7] follow-ups: kept 3 of 3 proposed, 563 in (0 cached) / 62 out tokens, $0.00012, call 3147 ms, held the stream 0 ms
+[chat 3d810fd7] cost: $0.00083 for this request (answer $0.00070 + follow-ups $0.00012)
 ```
 
 | What | How | Where |
 |---|---|---|
 | Dollars from tokens | A price table per model: input, cached input and output, per million tokens. A model with no row logs "cost unknown", never a guess | [`server/src/ai/cost.ts`](server/src/ai/cost.ts) |
 | Cached tokens | The provider reports how many input tokens it read from its prompt cache; that count is kept with the usage and billed at the cached price | `toChatUsage`, same file; `cachedInputTokens` in [`packages/shared/src/chat.ts`](packages/shared/src/chat.ts) |
+| A cache key on every request | One fixed key is sent with each model call of the answer loop, so related requests reach the machine that holds the cached prompt | `PROMPT_CACHE_KEY` in [`server/src/ai/chat.ts`](server/src/ai/chat.ts) |
 | One total per request | The answer, the follow-up call and any abandoned follow-up calls are added into one `cost:` line | `logCost` in [`server/src/routes/chat.ts`](server/src/routes/chat.ts) |
 
-What the figures show:
+**Input is nearly all of the cost.** The instructions and the four tool descriptions are about 3,500 tokens and are sent on every model call, so an answer with one lookup sends about 7,500 input tokens to get about 100 back.
 
-- **Input is nearly all of the cost.** The instructions and the four tool descriptions are about 3,500 tokens and are sent on every model call, so an answer with one lookup sends about 7,500 input tokens to get about 100 back.
-- **Nothing is being cached.** The cached count was 0 on every real request, including the same prompt sent three times in a row, and the provider's raw usage report says the same. Half price on the repeated prompt would cut an answer's cost by roughly a quarter. Why it does not apply is not known yet.
-- **A question that hits the step limit costs about three times as much** ($0.00346 for the six-lookup question), and its abandoned follow-up calls are part of that.
+**The prompt cache did nothing until a key was sent.** The provider charges half price for the start of a prompt it has processed recently. The first time the cached count was logged it was 0 on every request. A probe sent the same 1,967-token prompt four times, with and without a key:
+
+| Request | Cached tokens on calls 1 to 4 |
+|---|---|
+| No cache key (how the app was) | 0, 0, 0, 0 |
+| A fixed cache key | 0, 1,792, 1,792, 1,792 |
+
+The cached prompt lives on one machine, and for this model the key is what routes a request to it. The first call writes the cache, which is why it is always 0.
+
+Before and after, on real requests. "Before" is the same tokens at the full input price, which is what was being paid:
+
+| Workload | Input cached | Cost before | Cost after | Saving |
+|---|---|---|---|---|
+| A six-question conversation, one question at a time | 69% | $0.0073 | $0.0051 | 30% |
+| The question bank twice (176 requests, four at a time) | 92% | $0.2161 | $0.1289 | 40% |
+| Per request, in the bank runs | | $0.00123 | $0.00073 | |
+
+The model is sent exactly the same prompt, so answers do not change: both bank runs passed 80 of 80.
+
+Where the cache still misses:
+
+- **The first request after a quiet spell.** An entry lasts about 5 to 10 minutes without use.
+- **A price in a foreign currency.** The [currency guard](#a-price-in-another-currency) removes one tool for that request. Tool descriptions are at the start of the prompt, so the prefix no longer matches and nothing is cached.
+- **The follow-up call.** Its prompt is about 560 tokens and showed 0 cached on every call. A short prompt is not cached at all; the provider's docs put the minimum at about 1,024 tokens and say it varies by model and settings.
 
 The dollar figure is an estimate from the price table (checked 2 December 2026). The provider's billing page is the true figure.
 

@@ -57,6 +57,34 @@ import { createTools, isAllowedToolName } from "./tools";
 export const MAX_STEPS = 5;
 
 /**
+ * Sent with every model request of the answer loop, so the provider's prompt
+ * cache can be used.
+ *
+ * What the cache is: when the START of a prompt is the same as a recent
+ * request's, the provider can reuse the work it did on that part and charges
+ * half price for those tokens. Our instructions and tool descriptions are
+ * about 3,500 tokens and identical on every request, so most of every prompt
+ * qualifies.
+ *
+ * Why a key is needed. The cached work lives on one machine, and a request
+ * only benefits if it lands on that same machine. Measured on 2 December
+ * 2026: the same 1,967-token prompt sent four times with no key was served
+ * from the cache 0 times; with a key, 3 times out of 4 (the first call writes
+ * the cache). For this model the key is what routes related requests to the
+ * same machine. Without it we paid full price for every token, and nothing
+ * said so until the cached count was logged.
+ *
+ * One fixed key, because every request shares the same prefix whoever asks.
+ * The provider's guidance is about 15 requests a minute per key; an app with
+ * real traffic would spread users over several keys (and a key per user also
+ * keeps one user's cache apart from another's).
+ *
+ * This changes cost and speed only. The model is sent exactly the same
+ * prompt, so answers are not affected.
+ */
+export const PROMPT_CACHE_KEY = "spending-assistant-chat";
+
+/**
  * Added to the instructions for the last allowed step only (see prepareStep in
  * buildLoopSettings). On that step the model cannot call tools, so it is told
  * so, and told what to do instead: answer from what it has and be plain about
@@ -593,6 +621,11 @@ function buildLoopSettings({
       temperature: 0,
       // Per step. An answer is a sentence or two; a tool call is a few dozen tokens.
       maxOutputTokens: 400,
+
+      // Lets the provider reuse the unchanged start of the prompt at half
+      // price (see PROMPT_CACHE_KEY). Options under "openai" are passed to
+      // that provider only; another provider would ignore them.
+      providerOptions: { openai: { promptCacheKey: PROMPT_CACHE_KEY } },
 
       // Step logging. The SDK calls this after every model request (and after
       // any tools that step asked for have run), before it starts the next one.

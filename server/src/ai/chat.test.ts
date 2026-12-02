@@ -23,6 +23,7 @@ import {
   MAX_STEPS,
   monthRange,
   NO_ANSWER_FALLBACK,
+  PROMPT_CACHE_KEY,
   relativeRanges,
 } from './chat';
 import { scriptedModel, textReply, toolCallReply } from './mock-model';
@@ -72,6 +73,20 @@ test('two steps: the model calls the tool, then answers from its result', async 
     requests[1]?.prompt.map((message) => message.role),
     ['system', 'user', 'assistant', 'tool'],
   );
+});
+
+test('every request of the loop carries the same prompt cache key', async () => {
+  // Without a key the provider served none of our prompt from its cache (see PROMPT_CACHE_KEY).
+  const call = toolCallReply('query_transactions', foodInOctober);
+  const { model, requests } = scriptedModel([call, call, call, call, textReply('From what I found: ₦18,500.00.')]);
+
+  await answerQuestion({ model, transactions, account, question: 'q', now });
+
+  // All five steps, the answer-only last one included: one changed key would send that step elsewhere.
+  assert.equal(requests.length, 5);
+  for (const request of requests) {
+    assert.equal(request.providerOptions?.openai?.promptCacheKey, PROMPT_CACHE_KEY);
+  }
 });
 
 test('only allowlisted tools are described to the model', async () => {

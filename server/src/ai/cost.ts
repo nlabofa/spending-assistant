@@ -21,13 +21,15 @@
  *                  read step 1's prompt from the cache. Cached tokens are
  *                  PART OF the input count, not extra.
  *
- *                  MEASURED, 2 December 2026: the count was 0 on every real
- *                  request, including the same 1,967-token prompt sent three
- *                  times in a row. The provider's own raw usage said
- *                  cached_tokens: 0, so the reading is right and nothing is
- *                  being cached for us. Why is not known yet. Until it is,
- *                  every input token is paid at the full price, and the
- *                  figure in the log is there to show the day that changes.
+ *                  MEASURED, 2 December 2026: at first the count was 0 on
+ *                  every real request, including the same prompt sent
+ *                  several times in a row. Nothing was being cached. The
+ *                  cause was routing: the cache lives on one machine, and
+ *                  for this model a request reaches that machine reliably
+ *                  only when it carries a stable cache key. With the key
+ *                  (PROMPT_CACHE_KEY in ai/chat.ts) about 90% of an
+ *                  answer's input is cached. It took this log field to see
+ *                  either fact.
  *   output         what the model writes: a tool call or the answer.
  *
  * The figure is an estimate from a price table in this file. The provider's

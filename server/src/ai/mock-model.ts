@@ -101,6 +101,7 @@ export function scriptedModel(replies: Reply[], modelId?: string) {
   const requests: {
     tools?: { name: string }[];
     toolChoice?: { type: string };
+    providerOptions?: Record<string, Record<string, unknown>>;
     prompt: { role: string; content?: unknown }[];
   }[] = [];
   let index = 0;
