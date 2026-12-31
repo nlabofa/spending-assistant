@@ -668,7 +668,7 @@ Why two files: a real bank stores the balance as its own fact and does not deriv
 | M5b | Model categories in the app: categorise on import, store, review chips. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b) |
 | M6 | 20 cases, guardrails (prompt injection, out-of-data), Python re-run script |
 | M7 | Evals in GitHub Actions, failing below a threshold |
-| *Optional, with M8* | Tracing with Langfuse (AI SDK telemetry): see every step of a multi-step call, and read the cost per query from real traces. Moved here from "after M3" (decided November 2026): the M3 step log covers one tool, and M8 is where cost per query is written up. It can be pulled in earlier if a multi-tool answer is hard to debug from the log. Why, and how it compares with other tools: [`evals/README.md`](evals/README.md#tools-why-promptfoo-and-where-langfuse-fits) |
+| *Optional, with M8* | Tracing with Langfuse (AI SDK telemetry): see every step of a multi-step call in one place, and save real requests that look wrong as new eval cases. Moved here from "after M3" (decided November 2026) and kept here (reviewed 2 December 2026): the step log has been enough to debug multi-tool answers, and the cost log now covers cost per request ([What a request costs](#what-a-request-costs)), so traces are no longer needed for the M8 cost write-up. The earlier option is M6, where the suite grows to 20 cases: pull it in there if finding new cases from the log gets slow. Not M5, which already introduces promptfoo. Why, and how it compares with other tools: [`evals/README.md`](evals/README.md#tools-why-promptfoo-and-where-langfuse-fits) |
 | M8 | Full README, failure cases, cost per query, 60-second demo |
 
 ### Connecting categorisation to the app (M5b)
