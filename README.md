@@ -122,6 +122,8 @@ Solid lines exist now. Dotted lines arrive in later milestones.
 
 **The gap:** `POST /categorise` (dashed border) has no line from the app. Until M5b the app and the chat tool use the hand labels in the fixtures, and the endpoint only serves the evals. From M5b the server categorises on import and everything reads the stored categories. See [Connecting categorisation to the app](#connecting-categorisation-to-the-app-m5b).
 
+**For a refresher:** [`docs/codebase-map.html`](docs/codebase-map.html) follows one chat question from the phone through the server and the tool loop and back, as a metro map, with the files, functions and guards at each stop. GitHub shows the file as source, so open it in a browser (`open docs/codebase-map.html`). It is updated at the end of each milestone, and `pnpm docs:check` fails if a file, function or command it names no longer exists.
+
 ## Prerequisites
 
 - **Node 24** (minimum 22.13). With nvm: `nvm use`.
@@ -647,6 +649,7 @@ Why two files: a real bank stores the balance as its own fact and does not deriv
 | `pnpm validate:fixtures` | Check both fixtures against the shared Zod schemas, and that the account balance agrees with the transactions (see [Editing the fixtures](#editing-the-fixtures)) |
 | `pnpm validate:questions` | Check the question bank ([`evals/questions.json`](evals/questions.json)) and print how many questions pass, are flagged or have not been run, by category. Also rewrites the readable copy, [`evals/questions.md`](evals/questions.md), when the JSON has changed. Does not call the model |
 | `pnpm questions:md` | The same command as `validate:questions`, under a second name |
+| `pnpm docs:check` | Check [`docs/codebase-map.html`](docs/codebase-map.html) against the repo: every file path, every function tied to a file, every `pnpm` command and the question and transaction counts it quotes. Fails with a list of what drifted. Does not check the prose, and calls no model |
 | `pnpm categorise:fixtures` | Categorise every fixture with the model and print predicted vs labelled category and the agreement % (needs `OPENAI_API_KEY`; one model call per fixture) |
 | `pnpm --filter server openai:categorise [txn_id]` | Learning script: the same categorise call made with the raw `openai` package, with comments mapping each part to the AI SDK |
 | `pnpm --filter server openai:tool-call ["question"]` | Learning script: the M3 tool loop written by hand with the raw `openai` package, printing the JSON sent and received at each step (needs `OPENAI_API_KEY`) |

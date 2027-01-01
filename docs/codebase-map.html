@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spending app codebase map</title>
+<meta name="claude:search" content="A refresher map of a spending assistant codebase: a phone app, a TypeScript server, an LLM tool loop and shared schemas. Drawn as a metro map that follows one chat question from the phone to the model and back, with the files, functions and guards that matter at each stop. Like an architecture diagram or a subway map of the code.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111111,#eef0f3);--mute:light-dark(#5b5f66,#9aa1ab);
+--rule:light-dark(#e3e3e3,#2a2f38);--soft:light-dark(#f4f5f7,#161a21);
+--blue:#0a5cff;--red:#e6261f;--amber:#ffb400;--green:#00a05a;
+--zone-b:light-dark(#eef3ff,#121a2b);--zone-s:light-dark(#f3f3f1,#171a1f);--zone-o:light-dark(#fff6dc,#2a2311)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(32px,5vw,52px);line-height:1.05;margin:0 0 12px;letter-spacing:-.01em}
+h2{font-weight:800;font-size:clamp(24px,3vw,32px);line-height:1.1;margin:0 0 8px}
+h3{font-weight:800;font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lede{font-size:18px;color:var(--mute);max-width:62ch}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+pre,.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px;padding:10px 0 0;border-top:4px solid var(--ink);margin-top:20px}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;font-weight:600;padding:10px 12px;border-radius:999px;background:var(--soft)}
+nav.scroll a:focus-visible,button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+figure{margin:20px 0 0}
+figcaption{color:var(--mute);font-size:15px;margin-top:10px;max-width:80ch}
+.map{overflow-x:auto;border-radius:14px}
+.map svg{display:block;min-width:980px;width:100%;height:auto;color:var(--ink)}
+.key{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px;font-size:15px}
+.key span{display:inline-flex;align-items:center;gap:8px}
+.key i{display:inline-block;width:26px;height:8px;border-radius:4px}
+section+section{border-top:1px solid var(--rule)}
+.parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:28px;margin-top:20px}
+.parts div{border-top:8px solid;padding-top:14px}
+.parts ul{margin:8px 0 0;padding-left:18px}
+.parts li{margin-bottom:6px}
+.journey{list-style:none;margin:24px 0 0;padding:0;max-width:900px}
+.journey li{position:relative;padding:0 0 26px 46px}
+.journey li::before{content:"";position:absolute;left:12px;top:6px;bottom:-6px;width:8px;background:var(--c)}
+.journey li:last-child::before{display:none}
+.journey li::after{content:"";position:absolute;left:4px;top:2px;width:24px;height:24px;border-radius:50%;background:var(--bg);border:6px solid var(--c);box-sizing:border-box}
+.journey .where{display:inline-block;font-size:14px;color:var(--mute);margin-bottom:4px}
+.journey b{font-weight:800}
+.journey .why{color:var(--mute);font-size:15px}
+.pill{display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:999px;color:#fff;vertical-align:2px;margin-left:6px}
+table{border-collapse:collapse;width:100%;margin-top:16px;font-size:15px}
+th{text-align:left;font-weight:800;border-bottom:3px solid var(--ink);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--rule);padding:10px 10px 10px 0;vertical-align:top}
+td:first-child{white-space:nowrap}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0}
+.strip{margin-top:26px}
+.strip h3 span{color:var(--mute);font-weight:400;font-size:15px}
+.line{display:flex;flex-wrap:wrap;gap:0;margin-top:10px;position:relative}
+.stop{flex:1 1 150px;position:relative;padding:30px 12px 0 0;font-size:15px}
+.stop::before{content:"";position:absolute;left:0;right:0;top:9px;height:8px;background:var(--c)}
+.stop:last-child::before{right:auto;width:22px}
+.stop::after{content:"";position:absolute;left:0;top:2px;width:22px;height:22px;border-radius:50%;background:var(--bg);border:6px solid var(--c);box-sizing:border-box}
+.stop b{display:block;font-weight:800}
+.stop code{font-size:13px;color:var(--mute)}
+.cmds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px;margin-top:16px}
+.cmd{background:var(--soft);border-radius:12px;padding:14px 16px}
+.cmd pre{margin:8px 0 0}
+.cmd button{float:right;font:600 14px Figtree,sans-serif;min-height:44px;padding:0 14px;border-radius:10px;border:0;background:var(--ink);color:var(--bg);cursor:pointer}
+ol.read{margin:16px 0 0;padding-left:22px;max-width:80ch}
+ol.read li{margin-bottom:10px}
+.yellow{background:linear-gradient(transparent 55%,#ffe60099 55%)}
+@media(max-width:600px){table{font-size:13px}td:first-child{white-space:normal}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.stack tr{border-bottom:1px solid var(--rule)}}
+@media(prefers-reduced-motion:no-preference){.map svg .flow{stroke-dasharray:4 10;animation:run 1.6s linear infinite}@keyframes run{to{stroke-dashoffset:-28}}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<h1>One question, end to end</h1>
+<p class="lede">A refresher map of the spending assistant as it stands on 31 December 2026: what happens between typing “How much did I spend on food in October?” on the phone and the answer appearing, which file does each part, and which functions to know.</p>
+
+<figure>
+<div class="map">
+<svg viewBox="0 0 1240 620" role="img" aria-label="Metro map of a chat request. The blue app line runs from the chat screen through useChat and the chat transport to the server. The red server line validates the request, cleans the history and starts streamAnswer. The amber loop goes between the AI SDK and OpenAI up to five steps, with the green tools line running our own code over the fixtures. The red line returns the answer through the stream filters to the phone, where the blue line draws the message, the evidence and the follow-up chips.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+</defs>
+
+<!-- zones -->
+<rect x="14" y="24" width="372" height="520" rx="34" fill="var(--zone-b)"/>
+<rect x="34" y="40" width="332" height="488" rx="22" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="2"/>
+<rect x="400" y="24" width="672" height="520" rx="18" fill="var(--zone-s)"/>
+<rect x="1086" y="24" width="140" height="520" rx="18" fill="var(--zone-o)"/>
+<g font-family="Figtree,sans-serif" font-weight="800" font-size="15" fill="currentColor" opacity=".55">
+<text x="200" y="520" text-anchor="middle">Phone · apps/mobile</text>
+<text x="736" y="520" text-anchor="middle">Server · server/src</text>
+<text x="1156" y="520" text-anchor="middle">OpenAI</text>
+</g>
+
+<!-- row 1: request -->
+<line x1="80" y1="130" x2="392" y2="130" stroke="var(--blue)" stroke-width="10" stroke-linecap="round"/>
+<line x1="392" y1="130" x2="960" y2="130" stroke="var(--red)" stroke-width="10" stroke-linecap="round"/>
+<line x1="960" y1="130" x2="1110" y2="130" stroke="var(--amber)" stroke-width="10" stroke-linecap="round"/>
+<line class="flow" x1="80" y1="130" x2="1100" y2="130" stroke="#fff" stroke-opacity=".9" stroke-width="2"/>
+
+<!-- amber loop -->
+<path d="M1110 130 L1110 300 L960 300 L960 130" fill="none" stroke="var(--amber)" stroke-width="10" stroke-linejoin="round"/>
+<path class="flow" d="M1110 140 L1110 300 L960 300 L960 140" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="2"/>
+<g fill="currentColor" font-family="Figtree,sans-serif" font-size="13">
+<text x="1102" y="222" text-anchor="end">tool call</text>
+<text x="1102" y="238" text-anchor="end">(name + args)</text>
+<text x="970" y="222">result,</text>
+<text x="970" y="238">trimmed</text>
+<text x="1035" y="330" text-anchor="middle" font-weight="800" font-size="14">loop ≤ 5 steps</text>
+</g>
+
+<!-- green tools -->
+<line x1="960" y1="300" x2="560" y2="300" stroke="var(--green)" stroke-width="10" stroke-linecap="round"/>
+<rect x="540" y="285" width="34" height="30" rx="5" fill="var(--bg)" stroke="var(--green)" stroke-width="6"/>
+
+<!-- red return -->
+<path d="M1170 130 L1170 440 L392 440" fill="none" stroke="var(--red)" stroke-width="10" stroke-linejoin="round"/>
+<line x1="392" y1="440" x2="80" y2="440" stroke="var(--blue)" stroke-width="10" stroke-linecap="round"/>
+<path class="flow" d="M1170 140 L1170 440 L80 440" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="2"/>
+<text x="1180" y="290" font-family="Figtree,sans-serif" font-size="13" fill="currentColor" transform="rotate(90 1180 290)" text-anchor="middle">answer text, word by word</text>
+
+<!-- OpenAI pill -->
+<rect x="1096" y="104" width="120" height="52" rx="26" fill="var(--bg)" stroke="currentColor" stroke-width="4"/>
+<text x="1156" y="126" text-anchor="middle" font-family="Figtree,sans-serif" font-weight="800" font-size="15" fill="currentColor">gpt-4o-mini</text>
+<text x="1156" y="144" text-anchor="middle" font-family="Figtree,sans-serif" font-size="12" fill="currentColor" opacity=".7">ai/model.ts</text>
+
+<!-- direction arrows -->
+<g stroke="currentColor" stroke-width="2" fill="none">
+<line x1="355" y1="102" x2="385" y2="102" marker-end="url(#ah)"/>
+<line x1="385" y1="468" x2="355" y2="468" marker-end="url(#ah)"/>
+<line x1="625" y1="272" x2="595" y2="272" marker-end="url(#ah)"/>
+</g>
+<g font-family="Figtree,sans-serif" font-size="12" fill="currentColor" opacity=".75">
+<text x="370" y="94" text-anchor="middle">POST {messages}</text>
+<text x="370" y="488" text-anchor="middle">SSE chunks</text>
+</g>
+
+<g id="stations"></g>
+
+<!-- shared band -->
+<rect x="14" y="560" width="1212" height="46" rx="12" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="6 6"/>
+<text x="620" y="589" text-anchor="middle" font-family="Figtree,sans-serif" font-size="14" fill="currentColor"><tspan font-weight="800">packages/shared</tspan> · the Zod schemas both sides check: ChatStreamRequestSchema, QueryEvidenceSchema, FollowUpsDataSchema, TransactionSchema, CATEGORIES, formatNaira</text>
+</svg>
+</div>
+<div class="key">
+<span><i style="background:var(--blue)"></i>App (Expo)</span>
+<span><i style="background:var(--red)"></i>Route and stream</span>
+<span><i style="background:var(--amber)"></i>The model loop</span>
+<span><i style="background:var(--green)"></i>Tools: plain code, no AI</span>
+</div>
+<figcaption>Top row is the request, bottom row the answer coming back. The model only ever chooses a tool and its arguments; every number is computed on the green line and every word is checked on the red line before the phone sees it. Scroll the map sideways on a small screen.</figcaption>
+</figure>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#parts">The four parts</a><a href="#journey">Follow one question</a><a href="#functions">Functions to know</a><a href="#guards">Where the guards live</a><a href="#other">Other lines</a><a href="#check">Checking it works</a><a href="#order">Reading order</a>
+</nav>
+</div>
+</header>
+
+<section class="band" id="parts">
+<div class="wrap">
+<h2>The repo has four parts, and only the server talks to OpenAI</h2>
+<p>The phone knows one thing, the server’s URL. The API key, the prompts, the tools and the data all live on the server. <code>packages/shared</code> is the contract between the two.</p>
+<div class="parts" id="partsGrid"></div>
+</div>
+</section>
+
+<section class="band" id="journey">
+<div class="wrap">
+<h2>Follow one question through the code</h2>
+<p>“How much did I spend on food in October?”, typed on the Chat tab. Each stop is a file and the function that does the work there.</p>
+<ol class="journey" id="journeyList"></ol>
+</div>
+</section>
+
+<section class="band" id="functions">
+<div class="wrap">
+<h2>The functions worth knowing by name</h2>
+<p>If you can explain these, you can explain the system. Grouped by line on the map.</p>
+<div class="scroll"><table class="stack" id="fnTable"><thead><tr><th>Function</th><th>File</th><th>What it does</th></tr></thead><tbody></tbody></table></div>
+</div>
+</section>
+
+<section class="band" id="guards">
+<div class="wrap">
+<h2>Every guard sits in code, because each one was broken by a real model run</h2>
+<p>Prompt rules ask the model to behave. These make the bad outcome impossible or catch it. Most of them came from a finding in <code>docs/findings.md</code> or a question in <code>evals/questions.json</code>.</p>
+<div class="scroll"><table class="stack" id="guardTable"><thead><tr><th>Guard</th><th>Where</th><th>What it stops</th></tr></thead><tbody></tbody></table></div>
+</div>
+</section>
+
+<section class="band" id="other">
+<div class="wrap">
+<h2>The other lines are short</h2>
+<p>The chat is most of the code. These three paths are simple, and worth knowing because they show the patterns the chat builds on.</p>
+<div id="strips"></div>
+</div>
+</section>
+
+<section class="band" id="check">
+<div class="wrap">
+<h2>Checking it works</h2>
+<p>Tests need no API key: they use <code>ai/mock-model.ts</code>, a fake model that replies with scripted tool calls. The scripts make real, paid calls.</p>
+<div class="cmds" id="cmds"></div>
+</div>
+</section>
+
+<section class="band" id="order">
+<div class="wrap">
+<h2>A reading order for a refresher</h2>
+<ol class="read">
+<li><code>packages/shared/src/chat.ts</code> and <code>transaction.ts</code>: the shapes everything else passes around.</li>
+<li><code>server/src/tools/query.ts</code>: <code>queryTransactions()</code>. Plain code, the numbers behind every answer.</li>
+<li><code>server/src/ai/tools.ts</code>: how that code is described to the model, the allowlist, and what the model is <em>not</em> shown.</li>
+<li><code>server/src/ai/chat.ts</code>: the system prompt and <code>buildLoopSettings()</code>, then <code>streamAnswer()</code>. <span class="yellow">This is the heart.</span></li>
+<li><code>server/src/routes/chat.ts</code>: <code>POST /chat/stream</code> and its five stream filters, read in pipe order.</li>
+<li><code>apps/mobile/src/app/chat.tsx</code>, <code>lib/chat-transport.ts</code>, <code>components/chat-message.tsx</code>: how the stream becomes a screen.</li>
+<li><code>docs/findings.md</code> and <code>docs/tool-design.md</code>: why each odd-looking piece exists.</li>
+</ol>
+</div>
+</section>
+
+<script>
+{
+const C={b:'var(--blue)',r:'var(--red)',a:'var(--amber)',g:'var(--green)'};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* map stations: x, y, name, file, label side, colour */
+const S=[
+[80,130,'Chat screen','app/chat.tsx','up','b'],[200,130,'useChat','@ai-sdk/react','up','b'],[320,130,'chatTransport','lib/chat-transport.ts','up','b'],
+[450,130,'POST /chat/stream','routes/chat.ts','up','r'],[580,130,'toModelHistory','ai/history.ts','up','r'],[710,130,'streamAnswer','ai/chat.ts','up','r'],[840,130,'buildLoopSettings','ai/chat.ts','up','r'],
+[960,130,'streamText','AI SDK','up','a'],
+[960,300,'execute','ai/tools.ts','down','g'],[830,300,'queryTransactions','tools/query.ts','down','g'],[690,300,'account tools','tools/account.ts','down','g'],[557,300,'fixtures','loaded at start','downwide','g'],
+[1040,440,'toUIMessageStream','AI SDK','down','r'],[900,440,'stream filters','routes/chat.ts','down','r'],[760,440,'withFollowUps','ai/follow-ups.ts','down','r'],[610,440,'pipe to response','SSE data: lines','down','r'],
+[320,440,'ChatMessage','chat-message.tsx','down','b'],[200,440,'AnswerEvidence','answer-evidence.tsx','down','b'],[80,440,'On screen','answer + chips','down','b']
+];
+const g=document.getElementById('stations');
+g.innerHTML=S.map(([x,y,n,f,side,c])=>{
+ const up=side==='up', ny=up?y-36:y+36, fy=up?y-20:y+52;
+ const dot=n==='fixtures'?'':`<circle cx="${x}" cy="${y}" r="11" fill="var(--bg)" stroke="${C[c]}" stroke-width="6"/>`;
+ return `${dot}<text x="${x}" y="${ny}" text-anchor="middle" font-family="Figtree,sans-serif" font-weight="800" font-size="14" fill="currentColor">${esc(n)}</text><text x="${x}" y="${fy}" text-anchor="middle" font-family="Figtree,sans-serif" font-size="12" fill="currentColor" opacity=".7">${esc(f)}</text>`;
+}).join('');
+
+/* parts */
+const P=[
+['b','apps/mobile','The Expo app. Two tabs: Transactions and Chat. It never sees the key.',['<code>app/chat.tsx</code>: the chat screen, owns <code>useChat</code>','<code>lib/chat-transport.ts</code>: POSTs to <code>/chat/stream</code> with <code>expo/fetch</code> so text streams','<code>components/chat-message.tsx</code>: draws one message, tool status, chips','<code>components/answer-evidence.tsx</code>: the rows behind an answer','<code>app/index.tsx</code> + <code>hooks/use-transactions.ts</code>: the list']],
+['r','server','Express 5. Holds the key, the prompts, the tools and the data. Every LLM call happens here.',['<code>src/index.ts</code>: loads fixtures, mounts routes','<code>src/routes/chat.ts</code>: <code>POST /chat</code> and <code>/chat/stream</code>','<code>src/ai/chat.ts</code>: prompt and tool loop','<code>src/ai/tools.ts</code>: tool definitions and allowlist','<code>src/tools/*.ts</code>: the maths, no AI']],
+['a','packages/shared','Zod schemas, types and the category list, imported by both sides so they cannot drift.',['<code>src/chat.ts</code>: request, step and evidence schemas','<code>src/transaction.ts</code>, <code>account.ts</code>: the data shapes','<code>src/categories.ts</code>: <code>CATEGORIES</code>, labels','<code>src/money.ts</code>: <code>formatNaira</code>']],
+['g','fixtures, evals, docs','The fake data, the question bank and the record of why things are the way they are.',['<code>fixtures/transactions.json</code>: 32 transactions','<code>fixtures/account.json</code>: balance, payday, bills','<code>evals/questions.json</code>: 80 questions with expectations','<code>docs/findings.md</code>: what broke and how it was fixed']]
+];
+document.getElementById('partsGrid').innerHTML=P.map(([c,h,d,l])=>`<div style="border-color:${C[c]}"><h3>${h}</h3><p>${d}</p><ul>${l.map(x=>`<li>${x}</li>`).join('')}</ul></div>`).join('');
+
+/* journey */
+const J=[
+['b','Chat screen','apps/mobile/src/app/chat.tsx · ChatScreen','You tap Send. <b>sendMessage({ text })</b> adds your message to <code>messages</code> and starts a request. <code>status</code> becomes “submitted”, then “streaming”.','useChat keeps the whole conversation on the phone. The server stores nothing.'],
+['b','Transport','apps/mobile/src/lib/chat-transport.ts · chatTransport','<b>DefaultChatTransport</b> POSTs <code>{ messages }</code> (all of them) to <code>/chat/stream</code>, using <code>expo/fetch</code>.','React Native’s built-in fetch waits for the whole body; expo/fetch exposes it as a stream, which is what makes words appear one by one.'],
+['r','Validate the request','server/src/routes/chat.ts · router.post(\'/chat/stream\')','<b>ChatStreamRequestSchema.safeParse</b> checks the body (only “user” and “assistant” roles). No key → 503. Bad body → 400.','Anything that crossed the network is untrusted until a schema says otherwise.'],
+['r','Clean the history','server/src/ai/history.ts · toModelHistory()','Keeps the last 20 messages and only their <b>text</b>. Tool parts from the phone are dropped.','A modified app could send a fake “tool said ₦0.00”. If the model needs a number again, it calls the tool again.'],
+['r','Set up the loop','server/src/ai/chat.ts · streamAnswer() → buildLoopSettings()','Builds the system prompt (<b>buildChatInstructions</b>: today in Lagos, the data range, rules, category guide), the allowed tools (<b>createTools</b> + <b>onlyAllowedTools</b>), <code>stopWhen: isStepCount(5)</code>, and <code>prepareStep</code>, which switches tools off on step 5.','One function builds the settings for both the streamed route and the plain <code>POST /chat</code> (answerQuestion), so they behave the same.'],
+['a','Step 1: the model picks a tool','AI SDK streamText → OpenAI','The model reads the tool descriptions and replies with a tool call: <code>query_transactions({ category: "food_dining", from: "2026-10-01", to: "2026-10-31", measure: "sum" })</code>. No answer yet.','The model cannot run code. All it can do is ask.'],
+['g','Our code runs the tool','server/src/ai/tools.ts · execute → tools/query.ts · queryTransactions()','The SDK validates the arguments against <b>QueryTransactionsInputSchema</b>, then runs <code>queryTransactions(transactions, input)</code>: filter, sum in integer kobo, format as ₦18,500.00, list the rows.','The maths is a pure function, tested in <code>query.test.ts</code>. Money never depends on the model adding up.'],
+['a','Step 2: the model answers','toModelOutput → OpenAI','The result goes back trimmed by <b>queryForModel</b> (no kobo fields, nothing the question did not ask for). The model writes “You spent ₦18,500.00 on food in October.”','What the model can see, it will use. So it is shown only what it should quote. The full result still goes to the phone.'],
+['r','Filter the stream','server/src/routes/chat.ts · the pipe','<b>toUIMessageStream</b> → <b>withoutTextBeforeToolCalls</b> (drops “I will check…”) → <b>withLastStepCheck</b> (step 5 answer must report every lookup) → <b>withLastStepNotice</b> → <b>withFollowUps</b> (chips) → <b>withFallbackText</b> (never an empty reply) → <b>pipeUIMessageStreamToResponse</b>.','Once a chunk is on the phone it cannot be taken back, so every check runs while the chunks pass through.'],
+['r','Follow-up chips','server/src/ai/follow-ups.ts · suggestFollowUps()','A second, small model call starts as soon as a tool result arrives. The model picks from a fixed menu (kind, month, category); server code writes the question and checks it would find data.','No model wording ever reaches a button.'],
+['b','Draw the message','apps/mobile/src/components/chat-message.tsx · ChatMessage','Joins the text parts into the answer, shows live tool status (a “Checking …” line per lookup), reads <code>data-follow-ups</code> with <b>FollowUpsDataSchema</b> and draws chips. Tapping a chip calls <code>sendMessage</code> again.','Every part is parsed with a shared schema before it is drawn.'],
+['b','Show the evidence','apps/mobile/src/components/answer-evidence.tsx · AnswerEvidence','Reads the finished <code>query_transactions</code> output with <b>QueryEvidenceSchema</b> and lists the rows behind the total.','“Show your working”: you can check any answer against the transactions it came from.']
+];
+document.getElementById('journeyList').innerHTML=J.map(([c,n,w,what,why])=>`<li style="--c:${C[c]}"><h3>${n}</h3><span class="where"><code>${w}</code></span><p>${what}</p><p class="why">${why}</p></li>`).join('');
+
+/* functions */
+const F=[
+['b','useChat → sendMessage, status, stop, regenerate','apps/mobile/src/app/chat.tsx','Owns the conversation and the request state on the phone'],
+['b','chatTransport','apps/mobile/src/lib/chat-transport.ts','Where the app sends chat requests, with a streaming fetch'],
+['b','ChatMessage, followUpsOf, toolStatusText','apps/mobile/src/components/chat-message.tsx','Turns a streamed message into answer text, tool status and chips'],
+['b','AnswerEvidence, queryEvidenceOf','apps/mobile/src/components/answer-evidence.tsx','The transactions behind an answer, parsed from the tool output'],
+['b','describeChatError','apps/mobile/src/lib/chat-error.ts','Tells apart no connection, refused up front (400/503) and failed mid-answer'],
+['r','createChatRouter','server/src/routes/chat.ts','Both chat endpoints, the stream filters and the per-request cost log'],
+['r','toModelHistory','server/src/ai/history.ts','Phone conversation → model messages, text only, last 20'],
+['r','streamAnswer / answerQuestion','server/src/ai/chat.ts','The tool loop, streamed (app) or as one JSON reply (curl, tests)'],
+['r','buildLoopSettings','server/src/ai/chat.ts','Prompt, tools, step limit, last-step switch-off, temperature 0, cache key'],
+['r','buildChatInstructions, lagosDate, dataRange','server/src/ai/chat.ts','The system prompt and the facts the model cannot know'],
+['a','createTools, ALLOWED_TOOL_NAMES','server/src/ai/tools.ts','The five tools as the model sees them; four are allowed'],
+['a','withoutKobo, queryForModel, billsForModel','server/src/ai/tools.ts','What the model is sent from each result (less than the app gets)'],
+['a','lastStepAnswer, summariseLookups','server/src/ai/last-step.ts','Replaces a step-5 reply that does not report its lookups'],
+['a','suggestFollowUps, validateFollowUps','server/src/ai/follow-ups.ts','The chips: model chooses from a menu, code writes and checks them'],
+['a','foreignPriceWithoutNaira','server/src/ai/price-currency.ts','Spots “$100” with no naira price and switches the affordability tool off'],
+['g','queryTransactions','server/src/tools/query.ts','Filter, group, sum, count, max or net over the transactions'],
+['g','getBalance, getUpcomingBills, checkAffordability','server/src/tools/account.ts','Balance, bills due before payday, “can I afford ₦X?”'],
+['g','loadTransactions, loadAccount','server/src/data/*.ts','Read and validate the fixtures once at start-up'],
+['g','costUsd, formatUsage','server/src/ai/cost.ts','Dollars per request, including cached input tokens']
+];
+document.querySelector('#fnTable tbody').innerHTML=F.map(([c,f,p,d])=>`<tr><td><span class="dot" style="background:${C[c]}"></span><code>${esc(f)}</code></td><td><code>${esc(p)}</code></td><td>${esc(d)}</td></tr>`).join('');
+
+/* guards */
+const G=[
+['Maths in code','tools/query.ts, tools/account.ts','The model inventing or mis-adding a total'],
+['Tool allowlist','ai/tools.ts ALLOWED_TOOL_NAMES, ai/chat.ts onlyAllowedTools','A tool nobody approved being described or run'],
+['Step limit (5)','ai/chat.ts MAX_STEPS, stopWhen','A confused or manipulated model looping and spending tokens'],
+['Tools off on the last step','ai/chat.ts prepareStep (toolChoice: none)','A run ending on a tool call with no answer'],
+['Last-step check','ai/last-step.ts, routes/chat.ts withLastStepCheck','“Now I will check…” sent as if it were the answer (q077)'],
+['Trimmed tool results','ai/tools.ts toModelOutput','Reading kobo as naira (₦4,467 for ₦44,670); unasked-for extras'],
+['Text-only history','ai/history.ts','A client forging a tool result in the conversation'],
+['Server-fixed today','ai/chat.ts lagosDate, ToolData.today','Wrong “this month” or bills, or a false date given in a message'],
+['Currency guard','ai/price-currency.ts','“Yes, you can afford it” built on an invented exchange rate (q062)'],
+['Chips from a menu','ai/follow-ups.ts','Model wording on a button; chips that would find no data'],
+['Zod at every boundary','packages/shared, routes, app components','Bad bodies, bad tool arguments, malformed stream parts'],
+['Raw errors never sent','routes/chat.ts STREAM_ERROR_MESSAGE','Provider errors echoing the system prompt to the phone']
+];
+document.querySelector('#guardTable tbody').innerHTML=G.map(r=>`<tr>${r.map((x,i)=>`<td>${i===1?`<code>${esc(x)}</code>`:esc(x)}</td>`).join('')}</tr>`).join('');
+
+/* other lines */
+const L=[
+['b','Transactions list','what the first tab shows',[['Transactions tab','app/index.tsx'],['useTransactions','starts with the bundled fixture'],['fetchTransactions','lib/api.ts, parsed with TransactionListSchema'],['GET /transactions','server/src/index.ts'],['fixtures','hand labels, validated at start']]],
+['g','Server status dot','is the server reachable',[['ServerStatus','components/server-status.tsx'],['useServerHealth','hooks/use-server-health.ts'],['checkHealth','lib/api.ts, never throws'],['GET /health','{ status: "ok" }']]],
+['a','Categorise (M2)','not called by the app until M5b',[['scripts and evals','categorise:fixtures, openai:, langchain:'],['POST /categorise','routes/categorise.ts'],['categoriseTransaction','ai/categorise.ts, structured output'],['gpt-4o-mini','one call per transaction']]]
+];
+document.getElementById('strips').innerHTML=L.map(([c,h,s,st])=>`<div class="strip"><h3>${h} <span>· ${s}</span></h3><div class="line" style="--c:${C[c]}">${st.map(([n,f])=>`<div class="stop"><b>${esc(n)}</b><code>${esc(f)}</code></div>`).join('')}</div></div>`).join('');
+
+/* commands */
+const K=[
+['Unit tests (no key, free)','pnpm test'],
+['Types and lint','pnpm typecheck && pnpm lint'],
+['Check the question bank','pnpm validate:questions'],
+['Run server and app','pnpm dev:server\npnpm dev:mobile'],
+['See the loop by hand (paid)','pnpm --filter server openai:tool-call\npnpm --filter server langchain:tool-call'],
+['See streaming by hand (paid)','pnpm --filter server openai:stream\npnpm --filter server langchain:stream']
+];
+document.getElementById('cmds').innerHTML=K.map(([t,c],i)=>`<div class="cmd"><button type="button" id="copy${i}" data-i="${i}">Copy</button><b>${t}</b><pre><code>${esc(c)}</code></pre></div>`).join('');
+document.getElementById('cmds').addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ try{await navigator.clipboard.writeText(K[b.dataset.i][1]);b.textContent='Copied'}catch{b.textContent='Select to copy'}
+ setTimeout(()=>{b.textContent='Copy'},1600);
+});
+
+/* Hand the data to `pnpm docs:check` (scripts/check-codebase-map.mjs), which
+   runs this script outside a browser and checks every file, function and
+   command named above still exists in the repo. Harmless in the browser. */
+window.codebaseMap={S,P,J,F,G,L,K};
+}
+</script>
+</body>
+</html>

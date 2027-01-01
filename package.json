@@ -17,7 +17,8 @@
     "validate:fixtures": "pnpm --filter server validate:fixtures",
     "validate:questions": "pnpm --filter server validate:questions",
     "questions:md": "pnpm --filter server questions:md",
-    "categorise:fixtures": "pnpm --filter server categorise:fixtures"
+    "categorise:fixtures": "pnpm --filter server categorise:fixtures",
+    "docs:check": "node scripts/check-codebase-map.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
