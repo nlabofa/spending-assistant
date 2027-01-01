@@ -17,6 +17,7 @@ import express from 'express';
 import { LAST_STEP_NOTICE, NO_ANSWER_FALLBACK } from '../ai/chat';
 import type { FollowUpContext, FollowUpSuggester } from '../ai/follow-ups';
 import { cutOffReply, scriptedModel, textReply, textThenToolCallReply, toolCallReply } from '../ai/mock-model';
+import { createClock, type Clock } from '../clock';
 import { loadAccount } from '../data/account';
 import { loadTransactions } from '../data/transactions';
 import { createChatRouter } from './chat';
@@ -45,10 +46,12 @@ async function post(
   body: unknown,
   // Follow-up chips are off unless a test passes a suggester (as in the router itself).
   suggestFollowUps: FollowUpSuggester | null = null,
+  // The real clock unless a test pins the date.
+  clock?: Clock,
 ) {
   const app = express();
   app.use(express.json());
-  app.use(createChatRouter(() => model, transactions, account, suggestFollowUps));
+  app.use(createChatRouter(() => model, transactions, account, suggestFollowUps, clock));
 
   const server = app.listen(0);
   try {
@@ -581,4 +584,25 @@ test('POST /chat log: the done line carries cached tokens and dollars, and the r
 
   assert.match(lineWith(lines, 'done:'), /20 in \(8 cached\) \/ 10 out tokens, \$0\.00001, /);
   assert.deepEqual(ChatResponseSchema.parse(json).usage, { inputTokens: 20, cachedInputTokens: 8, outputTokens: 10 });
+});
+
+// --- The pinned date (SERVER_TODAY), which makes an eval run repeatable ---
+
+test('a pinned clock decides the date on both routes: in the prompt, in the tools and for the follow-up chips', async () => {
+  const pinned = createClock('2026-12-01');
+  const replies = () => [toolCallReply('get_upcoming_bills', {}), textReply('Four bills are due.')];
+  const { suggest, calls } = recordingSuggester([]);
+
+  const json = scriptedModel(replies());
+  const answered = await post('/chat', json.model, { question: 'What bills are due?' }, null, pinned);
+  const stream = scriptedModel(replies());
+  await post('/chat/stream', stream.model, { messages: [userMessage('What bills are due?')] }, suggest, pinned);
+
+  for (const { requests } of [json, stream]) {
+    assert.match(JSON.stringify(requests[0]?.prompt), /Today is 2026-12-01\./);
+    // The bills tool counted from the pinned day, whatever day this test runs on.
+    assert.match(JSON.stringify(requests[1]?.prompt), /"from":"2026-12-01","nextPayday":"2027-01-01"/);
+  }
+  assert.equal(answered.status, 200);
+  assert.equal(calls[0]?.today, '2026-12-01');
 });

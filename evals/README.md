@@ -49,8 +49,23 @@ How to keep it current:
 
 Two things M5 has to deal with before these can run unattended:
 
-- **The date.** About a quarter of the entries depend on "today" (payday, "last month"). The server needs a way to pin its clock for an eval run.
+- **The date.** About a quarter of the entries depend on "today" (payday, "last month"). Done: see [Pinning the date](#pinning-the-date).
 - **Wording.** `answerIncludes` is a plain text match. It can check an amount, but not whether an answer gave advice or sounded sure about something it should not; those need a graded rubric (M6).
+
+### Pinning the date
+
+The expected answers were written for 1 December 2026 (`today` in `questions.json`). Start the server with that date before running them:
+
+```bash
+SERVER_TODAY=2026-12-01 PORT=3001 pnpm --filter server start
+```
+
+- **Why:** a test should fail only when the thing it tests has changed. Without this, questions start failing because a day has passed.
+- **What it changes:** the date in the instructions, in the bills and affordability tools and in the follow-up chips. Durations in the log stay real. The code is [`server/src/clock.ts`](../server/src/clock.ts).
+- **Why port 3001:** the everyday server on port 3000 keeps the real date, so the app never shows answers for the wrong day.
+- **How to tell:** the server prints a warning when it starts, and `GET /health` returns `today` and `todayPinned`. A date that does not exist stops the server from starting.
+
+Measured on 1 January 2027, one run each of the 19 date-sensitive questions that need no earlier message: 18 passed with the date pinned, 12 on the real date. The one that missed with the date pinned (`q061`) missed on the real date too, because the model called two tools it did not need.
 
 > Every problem found while building, with its cause, fix and the eval case it should become, is in [`docs/findings.md`](../docs/findings.md). The case below is [F1](../docs/findings.md#f1-the-same-transaction-gets-different-categories-on-different-runs) there, and the self-reported confidence problem is [F2](../docs/findings.md#f2-the-models-own-confidence-score-says-nothing).
 

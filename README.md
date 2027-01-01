@@ -154,6 +154,8 @@ To change the port or (from M2) add a key, copy the example file and edit the co
 cp .env.example .env
 ```
 
+`SERVER_TODAY` in that file is for eval runs only: it fixes the date the chat works from ([Pinning the date](evals/README.md#pinning-the-date)). Leave it empty for normal use.
+
 ### 2. Point the app at the server
 
 ```bash
@@ -611,7 +613,7 @@ The dollar figure is an estimate from the price table (checked 2 December 2026).
 - **Text before a tool call is only caught in a step with no lookup before it.** In a later step it has already been sent by the time the tool call appears. A prompt rule asks the model not to write any.
 - **The model's sentence can still keep the user's words.** "How much did I spend in the last two weeks?" gets the right amount, and the sentence does not give the dates in any of four runs. The line under the answer does, which is how that question now passes.
 - **Two questions fail some of the time, with nothing changed between runs.** The [question bank](evals/questions.md) was first run seven times against the real model on 1 December 2026, and four questions failed in some runs. Two are now fixed in code: "$100 headphones" treated as ₦10,000 ([the currency guard](#a-price-in-another-currency)) and a non-answer on the last step ([the last-step check](#the-step-limit-and-the-last-step)). Two are open: a Transport total called "fuel" (2 of 7 then, 2 of 10 on 2 December) and a bills total left out (1 of 7). On 2 December, ten runs of the 80 questions passed 80, 79, 80, 80, 80, 79, 80, 80, 79, 80; the third miss was an affordability answer that wrote its amounts without the kobo ("₦44,670"), seen once. One run alone hides most of this. Measuring it as a rate is M5's job.
-- **The bank's expected answers are tied to the date they were written on.** Run on 2 December with the real clock, three date-sensitive questions failed in every run ("the last two weeks", "yesterday", the bills window), because the expected dates are those of 1 December. The ten runs above had the server's clock set back to 1 December from outside the code. Pinning the clock properly is part of M5.
+- **The bank's expected answers are tied to the date they were written on,** 1 December 2026. Asked on another day, a correct answer fails the check. An eval run fixes the date with `SERVER_TODAY` ([how](evals/README.md#pinning-the-date)); the ten runs above, made before that setting existed, had the clock set back from outside the code.
 - **The last-step check trims by pattern.** Cutting a closing "Now I will check..." matches a short list of English phrases; a promise worded another way stays. The part that guarantees every lookup is reported does not depend on wording.
 - **The chips are plain and repeat themselves.** "What did I spend the most on in October 2026?" was offered under 31 of the 66 answers that got chips in the last run. They are always answerable; they are not always the most interesting next question.
 - **Cost is logged, not limited.** There is no budget, alert or per-user limit, and the log is the only place the figure goes. An abandoned follow-up call that has not returned when the request ends is left out of the total, and the line says so.

@@ -309,7 +309,7 @@ const G=[
 ['Last-step check','ai/last-step.ts, routes/chat.ts withLastStepCheck','“Now I will check…” sent as if it were the answer (q077)'],
 ['Trimmed tool results','ai/tools.ts toModelOutput','Reading kobo as naira (₦4,467 for ₦44,670); unasked-for extras'],
 ['Text-only history','ai/history.ts','A client forging a tool result in the conversation'],
-['Server-fixed today','ai/chat.ts lagosDate, ToolData.today','Wrong “this month” or bills, or a false date given in a message'],
+['Server-fixed today','clock.ts createClock, ai/chat.ts lagosDate, ToolData.today','Wrong “this month” or bills, or a false date given in a message'],
 ['Currency guard','ai/price-currency.ts','“Yes, you can afford it” built on an invented exchange rate (q062)'],
 ['Chips from a menu','ai/follow-ups.ts','Model wording on a button; chips that would find no data'],
 ['Zod at every boundary','packages/shared, routes, app components','Bad bodies, bad tool arguments, malformed stream parts'],

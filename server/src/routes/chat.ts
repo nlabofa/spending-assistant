@@ -33,6 +33,7 @@ import { addUsage, costUsd, formatUsage, formatUsd, modelIdOf, NO_USAGE } from '
 import type { FollowUpResult, FollowUpSuggester } from '../ai/follow-ups';
 import { lastStepAnswer, type Lookup } from '../ai/last-step';
 import { toModelHistory } from '../ai/history';
+import { systemClock, type Clock } from '../clock';
 
 /**
  * A marker, never shown to anyone. toUIMessageStream turns a failed stream into
@@ -459,12 +460,16 @@ function withFallbackText(stream: ReadableStream<UIMessageChunk>): ReadableStrea
  * supplies it: the server's index.ts does, and a test only does when it is
  * testing the chips. A second model call is a cost, so it is switched on in
  * one visible place.
+ *
+ * `clock` says what day it is. The real clock unless the caller passes another:
+ * index.ts passes a pinned one for an eval run (see clock.ts).
  */
 export function createChatRouter(
   getModel: () => LanguageModel | null,
   transactions: readonly Transaction[],
   account: Account,
   suggestFollowUps: FollowUpSuggester | null = null,
+  clock: Clock = systemClock,
 ): Router {
   const router = Router();
 
@@ -511,6 +516,7 @@ export function createChatRouter(
         transactions,
         account,
         question: parsed.data.question,
+        now: clock(),
         onStep: (step) => formatChatStep(step).forEach(log),
       });
 
@@ -594,6 +600,9 @@ export function createChatRouter(
     const requestId = randomUUID().slice(0, 8);
     const log = (line: string) => console.log(`[chat ${requestId}] ${line}`);
     const startedAt = Date.now();
+    // Read once, so the answer and its follow-up chips agree on the date even
+    // if midnight passes between the two model calls.
+    const now = clock();
     log(`stream question: ${JSON.stringify(history.question)} (${history.messages.length} message(s) of history)`);
 
     // The cost of this request. One request can make several model calls: the
@@ -638,6 +647,7 @@ export function createChatRouter(
       transactions,
       account,
       messages: history.messages,
+      now,
       onStep: (step) => formatChatStep(step).forEach(log),
       onEnd: (summary) => {
         if (summary.disallowedTool !== null) {
@@ -692,7 +702,7 @@ export function createChatRouter(
                 model,
                 transactions,
                 account,
-                today: lagosDate(new Date()),
+                today: lagosDate(now),
                 question: history.question,
                 toolCalls,
                 // Every user message in the history, so a chip never repeats one.
